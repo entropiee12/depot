@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Check markdown files are non-empty and UTF-8
+        run: |
+          set -euo pipefail
+          find . -name '*.md' -not -path './.git/*' -print0 | while IFS= read -r -d '' f; do
+            test -s "$f" || { echo "empty markdown: $f"; exit 1; }
+            iconv -f UTF-8 -t UTF-8 "$f" > /dev/null || { echo "not utf-8: $f"; exit 1; }
+          done
+      - name: Check for accidentally committed secrets-like material
+        run: |
+          set -euo pipefail
+          if grep -RInE '(BEGIN (RSA|OPENSSH|EC|PGP) PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36})' --exclude-dir=.git .; then
+            echo "possible secret committed"; exit 1
+          fi
