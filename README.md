@@ -28,5 +28,4 @@ Early foundation work. Nothing here is production-ready. See [ROADMAP.md](ROADMA
 
 ## License
 
-Not yet selected. All rights reserved until a license is chosen; contributions are
-not being accepted yet.
+Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
