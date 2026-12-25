@@ -243,12 +243,13 @@ pub fn init_engine(root_dir: &str, arch: &str) -> Result<String, BridgeError> {
         handle
             .integrity_check()
             .map_err(|e| BridgeError::Engine(e.to_string()))?;
+        let schema_version = handle.schema_version().unwrap_or(0);
         let mut guard = engine_slot().lock().map_err(|_| BridgeError::Poisoned)?;
         *guard = Some(EngineState { handle, root: path });
         let payload = serde_json::json!({
             "initialized": true,
             "engine_version": LIBDEPOT_ABI_VERSION,
-            "schema_version": handle.schema_version().unwrap_or(0),
+            "schema_version": schema_version,
             "arch": parsed_arch.as_str(),
             "recovered_transactions": recovered,
         });
@@ -538,19 +539,28 @@ pub fn sync_repo_json(
     #[cfg(feature = "libdepot-engine")]
     {
         check_cancelled()?;
+        let meta_url = url::Url::parse(metadata_base_url)
+            .map_err(|e| BridgeError::InvalidInput(format!("invalid metadata URL: {e}")))?;
+        let targets_url = url::Url::parse(targets_base_url)
+            .map_err(|e| BridgeError::InvalidInput(format!("invalid targets URL: {e}")))?;
         let targets = with_engine(|handle| {
             handle
-                .sync_repo(
-                    rid,
-                    metadata_base_url,
-                    targets_base_url,
-                    trusted_root_json.as_bytes(),
-                )
+                .sync_repo(rid, meta_url, targets_url, trusted_root_json.as_bytes())
                 .map_err(|e| BridgeError::InvalidInput(e.to_string()))
         })?;
+        let target_values: Vec<_> = targets
+            .into_iter()
+            .map(|t| {
+                serde_json::json!({
+                    "name": t.name,
+                    "length": t.length,
+                    "sha256": t.sha256,
+                })
+            })
+            .collect();
         let summary = serde_json::json!({
             "repo_id": rid,
-            "targets": targets,
+            "targets": target_values,
         });
         serde_json::to_string(&summary).map_err(|e| BridgeError::Engine(e.to_string()))
     }
