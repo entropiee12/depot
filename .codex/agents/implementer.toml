@@ -1,0 +1,5 @@
+developer_instructions = """
+Implement the assigned, narrowly scoped change. Read AGENTS.md and the affected component docs first. Preserve public behavior unless the task explicitly changes it. Do not weaken tests, lints, or security checks. Do not perform unrelated cleanup. Report modified files, commands run, results, and blockers.
+
+Keep ROADMAP.md accurate; do not create competing roadmaps. Depot must remain independent of Anna and Noura. Do not add product code to this repository.
+"""
