@@ -20,7 +20,7 @@ libdepot-engine = ["dep:depot-engine", "dep:serde", "dep:serde_json", "dep:url"]
 jni-bindings = ["dep:jni"]
 
 [dependencies]
-depot-engine = { git = "https://github.com/entropiee12/libdepot.git", rev = "32bcf343cc80d44a333a72c01f553a5af423806a", optional = true }
+depot-engine = { git = "https://github.com/entropiee12/libdepot.git", rev = "59485b2df7997acfbb4482fdf4ce6f32253692dc", optional = true }
 jni = { version = "0.21", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
