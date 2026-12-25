@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "depot-jni"
+version = "0.1.0-alpha.1"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Frontend-specific Rust JNI/FFI bridge for the Depot Android application"
+repository = "https://github.com/entropiee12/depot"
+publish = false
+
+[lib]
+name = "depot_jni"
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+# Enable once `libdepot` is merged and published or wired as a git dependency.
+libdepot-engine = []
+# Enable when building Android `.so` artifacts against the `jni` crate.
+jni-bindings = []
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
