@@ -54,3 +54,62 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Run tests
         run: cargo test
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_NDK_VERSION: "27.2.12479018"
+      ANDROID_BUILD_TOOLS_VERSION: "35.0.0"
+      ANDROID_COMPILE_SDK: "35"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components and NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS_VERSION}" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "${GITHUB_ENV}"
+
+      - name: Set up Rust Android targets and cargo-ndk
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --locked --version 3.5.4
+
+      - name: Build native JNI libraries (arm64-v8a, x86_64)
+        working-directory: rust/depot-jni
+        run: |
+          cargo ndk \
+            -t arm64-v8a \
+            -t x86_64 \
+            -o ../../app/src/main/jniLibs \
+            build --release --features jni-bindings
+
+      - name: Verify native library artifacts
+        run: |
+          test -f app/src/main/jniLibs/arm64-v8a/libdepot_jni.so
+          test -f app/src/main/jniLibs/x86_64/libdepot_jni.so
+          ls -lh app/src/main/jniLibs/*/libdepot_jni.so
+
+      - name: Run unit tests, lint, and assemble debug APK
+        run: |
+          ./gradlew --no-daemon testApkDebugUnitTest lintApkDebug assembleApkDebug
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: depot-apk-debug
+          path: app/build/outputs/apk/apk/debug/*.apk
+          if-no-files-found: error

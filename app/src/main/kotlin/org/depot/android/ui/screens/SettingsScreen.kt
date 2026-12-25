@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import org.depot.android.data.model.AbiMapping
 import org.depot.android.data.model.BridgeStatus
 
 @Composable
@@ -34,6 +35,21 @@ fun SettingsScreen(
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
 
         Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("Standard unrooted mode", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Depot uses supported Android PackageManager and PackageInstaller APIs. " +
+                        "Privileged controls are hidden when unavailable on unrooted devices.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -47,7 +63,7 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        "Keep package-defined config files during upgrades and removals.",
+                        "Explicit user setting overrides package defaults; undefined configs are preserved.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -86,7 +102,12 @@ fun SettingsScreen(
                 Text("Distribution: ${bridgeStatus.distributionMode}")
                 Text("Engine loaded: ${bridgeStatus.nativeLoaded} (${bridgeStatus.engineVersion})")
                 Text(
-                    "Supported ABIs: ${bridgeStatus.supportedAbis.ifEmpty { listOf("none detected") }.joinToString(", ")}",
+                    "Device ABIs: ${bridgeStatus.supportedAbis.ifEmpty { listOf("none detected") }.joinToString(", ")}",
+                )
+                Text(
+                    "Ecosystem ABIs: ${AbiMapping.entries.joinToString(", ") { "${it.androidAbi} (${it.dpkArch})" }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     bridgeStatus.detail,

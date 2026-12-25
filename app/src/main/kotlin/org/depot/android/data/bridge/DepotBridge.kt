@@ -4,6 +4,7 @@ package org.depot.android.data.bridge
 
 import android.os.Build
 import org.depot.android.BuildConfig
+import org.depot.android.data.model.AbiMapping
 import org.depot.android.data.model.BridgeStatus
 
 /**
@@ -27,7 +28,7 @@ object DepotBridge {
         get() = loadError == null
 
     fun supportedDeviceAbis(): List<String> =
-        Build.SUPPORTED_ABIS.filter { it == "arm64-v8a" || it == "x86_64" }
+        Build.SUPPORTED_ABIS.filter { it in AbiMapping.supportedAndroidAbis }
 
     fun status(): BridgeStatus {
         if (!isNativeLoaded) {

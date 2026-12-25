@@ -15,10 +15,13 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = []
-# Enable once `libdepot` is merged and published or wired as a git dependency.
+# Enable once `libdepot` is merged and pinned via git dependency.
 libdepot-engine = []
-# Enable when building Android `.so` artifacts against the `jni` crate.
-jni-bindings = []
+# Enable when building Android `.so` artifacts with `cargo-ndk`.
+jni-bindings = ["dep:jni"]
+
+[dependencies]
+jni = { version = "0.21", optional = true }
 
 [lints.rust]
 unsafe_code = "deny"

@@ -2,6 +2,7 @@
 
 package org.depot.android.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,10 +28,14 @@ import org.depot.android.data.model.PackageSummary
 fun BrowseScreen(
     query: String,
     selectedCategory: String?,
+    selectedTag: String?,
     categories: List<String>,
+    tags: List<String>,
     packages: List<PackageSummary>,
     onQueryChange: (String) -> Unit,
     onCategorySelect: (String?) -> Unit,
+    onTagSelect: (String?) -> Unit,
+    onPackageClick: (PackageSummary) -> Unit,
     onInstallClick: (PackageSummary) -> Unit,
 ) {
     Column(
@@ -70,6 +75,20 @@ fun BrowseScreen(
             }
         }
 
+        if (tags.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(tags) { tag ->
+                    FilterChip(
+                        selected = selectedTag == tag,
+                        onClick = {
+                            onTagSelect(if (selectedTag == tag) null else tag)
+                        },
+                        label = { Text("#$tag") },
+                    )
+                }
+            }
+        }
+
         if (packages.isEmpty()) {
             Text(
                 "Add a repository in Sources and refresh metadata to browse packages.",
@@ -79,7 +98,11 @@ fun BrowseScreen(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(packages, key = { "${it.repositoryId}:${it.id}" }) { pkg ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPackageClick(pkg) },
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

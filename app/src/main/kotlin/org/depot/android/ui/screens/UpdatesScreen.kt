@@ -24,6 +24,7 @@ import org.depot.android.data.model.UpdateItem
 fun UpdatesScreen(
     updates: List<UpdateItem>,
     onUpdateClick: (UpdateItem) -> Unit,
+    onUpdateAllClick: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -31,7 +32,18 @@ fun UpdatesScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Updates", style = MaterialTheme.typography.headlineSmall)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Updates", style = MaterialTheme.typography.headlineSmall)
+            if (updates.isNotEmpty()) {
+                Button(onClick = onUpdateAllClick) {
+                    Text("Update All")
+                }
+            }
+        }
 
         if (updates.isEmpty()) {
             Text(

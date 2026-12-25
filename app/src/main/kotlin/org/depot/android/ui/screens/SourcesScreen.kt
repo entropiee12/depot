@@ -17,6 +17,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +33,8 @@ fun SourcesScreen(
     sources: List<RepositorySource>,
     onAddSource: (name: String, url: String, priority: Int) -> Unit,
     onToggleEnabled: (String) -> Unit,
-    onRemoveSource: (String) -> Unit,
+    onMovePriority: (id: String, delta: Int) -> Unit,
+    onRemoveSource: (RepositorySource) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
@@ -95,32 +97,46 @@ fun SourcesScreen(
             )
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(sources.sortedWith(compareBy({ it.priority }, { it.id })), key = { it.id }) { source ->
+                items(
+                    sources.sortedWith(compareBy({ it.priority }, { it.id })),
+                    key = { it.id },
+                ) { source ->
                     Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(source.name, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "${source.url} • priority ${source.priority}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(source.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "${source.url} • priority ${source.priority}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = source.enabled,
+                                    onCheckedChange = { onToggleEnabled(source.id) },
                                 )
                             }
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Switch(
-                                    checked = source.enabled,
-                                    onCheckedChange = { onToggleEnabled(source.id) },
-                                )
-                                OutlinedButton(onClick = { onRemoveSource(source.id) }) {
+                                TextButton(onClick = { onMovePriority(source.id, -10) }) {
+                                    Text("Higher")
+                                }
+                                TextButton(onClick = { onMovePriority(source.id, 10) }) {
+                                    Text("Lower")
+                                }
+                                OutlinedButton(onClick = { onRemoveSource(source) }) {
                                     Text("Remove")
                                 }
                             }

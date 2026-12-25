@@ -2,14 +2,45 @@
 
 package org.depot.android.data.model
 
+/**
+ * Canonical ABI mapping matching `depot-format` and `rust/depot-jni`.
+ */
+enum class AbiMapping(
+    val dpkArch: String,
+    val androidAbi: String,
+    val rustAndroidTarget: String,
+) {
+    ARM64(
+        dpkArch = "arm64",
+        androidAbi = "arm64-v8a",
+        rustAndroidTarget = "aarch64-linux-android",
+    ),
+    X86_64(
+        dpkArch = "x86_64",
+        androidAbi = "x86_64",
+        rustAndroidTarget = "x86_64-linux-android",
+    ),
+    ;
+
+    companion object {
+        fun fromAny(value: String): AbiMapping? = when (value.trim()) {
+            "arm64", "aarch64", "arm64-v8a", "aarch64-linux-android" -> ARM64
+            "x86_64", "amd64", "x86_64-linux-android" -> X86_64
+            else -> null
+        }
+
+        val supportedAndroidAbis: Set<String> = entries.mapTo(linkedSetOf()) { it.androidAbi }
+    }
+}
+
 enum class DistributionMode(val wireName: String, val bundlesLibdepot: Boolean) {
     APK("depot.apk", true),
     DPK("depot.dpk", false),
 }
 
-enum class PackageOrigin {
-    ANDROID_PACKAGE_MANAGER,
-    DEPOT_ENGINE,
+enum class PackageOrigin(val label: String) {
+    ANDROID_PACKAGE_MANAGER("Android"),
+    DEPOT_ENGINE("Depot"),
 }
 
 data class InstalledEntry(
@@ -30,6 +61,8 @@ data class PackageSummary(
     val tags: List<String>,
     val repositoryId: String,
     val architectures: List<String>,
+    val license: String = "Unknown",
+    val description: String = summary,
 )
 
 data class UpdateItem(
@@ -66,6 +99,21 @@ data class BridgeStatus(
     val supportedAbis: List<String>,
     val detail: String,
 )
+
+sealed interface TransactionState {
+    data object Idle : TransactionState
+    data class InProgress(val label: String) : TransactionState
+    data class Completed(val message: String) : TransactionState
+    data class Error(val message: String) : TransactionState
+}
+
+sealed interface PendingConfirmation {
+    data class Install(val pkg: PackageSummary) : PendingConfirmation
+    data class Update(val item: UpdateItem) : PendingConfirmation
+    data class UpdateAll(val items: List<UpdateItem>) : PendingConfirmation
+    data class Remove(val entry: InstalledEntry) : PendingConfirmation
+    data class RemoveSource(val source: RepositorySource) : PendingConfirmation
+}
 
 sealed interface InstallResult {
     data class PendingUserAction(val sessionId: Int) : InstallResult
