@@ -665,7 +665,7 @@ pub fn plan_remove(package_id: &str) -> Result<String, BridgeError> {
     }
 }
 
-#[cfg(feature = "libdepot-engine")]
+#[cfg(all(feature = "libdepot-engine", feature = "jni-bindings"))]
 fn wrap_json_result(res: Result<String, BridgeError>) -> String {
     match res {
         Ok(json) => format!("{{\"ok\":true,\"data\":{json}}}"),
