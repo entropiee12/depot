@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Distribution manifest for libdepot.dpk (independently distributed native library).
+
+schema_version = 1
+
+[package]
+id = "libdepot"
+name = "libdepot"
+version = "0.1.0-alpha.1"
+description = "Core package-management engine shared library for Depot"
+license = "GPL-3.0-or-later"
+category = "libraries"
+tags = ["engine", "native", "rust"]
+homepage = "https://github.com/entropiee12/libdepot"
+authors = ["Depot Contributors"]
+abi = "0.1.0"
+
+[compatibility]
+architectures = ["arm64", "x86_64"]

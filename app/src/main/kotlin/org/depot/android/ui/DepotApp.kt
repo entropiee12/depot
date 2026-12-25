@@ -3,8 +3,11 @@
 package org.depot.android.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -21,6 +24,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -38,6 +43,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -106,104 +112,153 @@ fun DepotApp(
         )
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            NavigationBar {
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentDestination = navBackStackEntry?.destination
-                DepotDestination.entries.forEach { destination ->
-                    val selected = currentDestination?.hierarchy?.any {
-                        it.route == destination.route
-                    } == true
-                    NavigationBarItem(
-                        icon = { Icon(destination.icon, contentDescription = null) },
-                        label = { Text(stringResource(destination.labelRes)) },
-                        selected = selected,
-                        onClick = {
-                            navController.navigate(destination.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                    )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!useRail) {
+                    DepotBottomBar(navController)
                 }
-            }
-        },
-    ) { innerPadding ->
-        Column(modifier = Modifier.padding(innerPadding)) {
-            TransactionBanner(
-                state = uiState.transactionState,
-                onDismiss = { viewModel.dismissTransactionState() },
-            )
-            NavHost(
-                navController = navController,
-                startDestination = DepotDestination.INSTALLED.route,
+            },
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
             ) {
-                composable(DepotDestination.INSTALLED.route) {
-                    InstalledScreen(
-                        entries = uiState.installed,
-                        onRefresh = { viewModel.refreshInstalled() },
-                        onRemoveClick = {
-                            viewModel.requestConfirmation(PendingConfirmation.Remove(it))
-                        },
-                    )
+                if (useRail) {
+                    DepotNavRail(navController)
                 }
-                composable(DepotDestination.BROWSE.route) {
-                    BrowseScreen(
-                        query = uiState.browseQuery,
-                        selectedCategory = uiState.selectedCategory,
-                        selectedTag = uiState.selectedTag,
-                        categories = uiState.categories,
-                        tags = uiState.availableTags,
-                        packages = uiState.filteredCatalog,
-                        onQueryChange = { viewModel.updateBrowseQuery(it) },
-                        onCategorySelect = { viewModel.selectCategory(it) },
-                        onTagSelect = { viewModel.selectTag(it) },
-                        onPackageClick = { viewModel.showPackageDetails(it) },
-                        onInstallClick = {
-                            viewModel.requestConfirmation(PendingConfirmation.Install(it))
-                        },
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    TransactionBanner(
+                        state = uiState.transactionState,
+                        onDismiss = { viewModel.dismissTransactionState() },
                     )
-                }
-                composable(DepotDestination.UPDATES.route) {
-                    UpdatesScreen(
-                        updates = uiState.updates,
-                        onUpdateClick = {
-                            viewModel.requestConfirmation(PendingConfirmation.Update(it))
-                        },
-                        onUpdateAllClick = {
-                            viewModel.requestConfirmation(
-                                PendingConfirmation.UpdateAll(uiState.updates),
+                    NavHost(
+                        navController = navController,
+                        startDestination = DepotDestination.INSTALLED.route,
+                    ) {
+                        composable(DepotDestination.INSTALLED.route) {
+                            InstalledScreen(
+                                entries = uiState.installed,
+                                onRefresh = { viewModel.refreshInstalled() },
+                                onRemoveClick = {
+                                    viewModel.requestConfirmation(PendingConfirmation.Remove(it))
+                                },
                             )
-                        },
-                    )
-                }
-                composable(DepotDestination.SOURCES.route) {
-                    SourcesScreen(
-                        sources = uiState.sources,
-                        onAddSource = { name, url, priority ->
-                            viewModel.addSource(name, url, priority)
-                        },
-                        onToggleEnabled = { viewModel.toggleSourceEnabled(it) },
-                        onMovePriority = { id, delta -> viewModel.adjustSourcePriority(id, delta) },
-                        onRemoveSource = {
-                            viewModel.requestConfirmation(PendingConfirmation.RemoveSource(it))
-                        },
-                    )
-                }
-                composable(DepotDestination.SETTINGS.route) {
-                    SettingsScreen(
-                        preserveConfigByDefault = uiState.preserveConfigByDefault,
-                        canRequestInstalls = apkInstaller.canRequestInstalls(),
-                        bridgeStatus = uiState.bridgeStatus,
-                        onPreserveConfigChange = { viewModel.setPreserveConfigByDefault(it) },
-                    )
+                        }
+                        composable(DepotDestination.BROWSE.route) {
+                            BrowseScreen(
+                                query = uiState.browseQuery,
+                                selectedCategory = uiState.selectedCategory,
+                                selectedTag = uiState.selectedTag,
+                                categories = uiState.categories,
+                                tags = uiState.availableTags,
+                                packages = uiState.filteredCatalog,
+                                onQueryChange = { viewModel.updateBrowseQuery(it) },
+                                onCategorySelect = { viewModel.selectCategory(it) },
+                                onTagSelect = { viewModel.selectTag(it) },
+                                onPackageClick = { viewModel.showPackageDetails(it) },
+                                onInstallClick = {
+                                    viewModel.requestConfirmation(PendingConfirmation.Install(it))
+                                },
+                            )
+                        }
+                        composable(DepotDestination.UPDATES.route) {
+                            UpdatesScreen(
+                                updates = uiState.updates,
+                                onUpdateClick = {
+                                    viewModel.requestConfirmation(PendingConfirmation.Update(it))
+                                },
+                                onUpdateAllClick = {
+                                    viewModel.requestConfirmation(
+                                        PendingConfirmation.UpdateAll(uiState.updates),
+                                    )
+                                },
+                            )
+                        }
+                        composable(DepotDestination.SOURCES.route) {
+                            SourcesScreen(
+                                sources = uiState.sources,
+                                onAddSource = { name, url, priority ->
+                                    viewModel.addSource(name, url, priority)
+                                },
+                                onToggleEnabled = { viewModel.toggleSourceEnabled(it) },
+                                onMovePriority = { id, delta ->
+                                    viewModel.adjustSourcePriority(id, delta)
+                                },
+                                onRemoveSource = {
+                                    viewModel.requestConfirmation(
+                                        PendingConfirmation.RemoveSource(it),
+                                    )
+                                },
+                            )
+                        }
+                        composable(DepotDestination.SETTINGS.route) {
+                            SettingsScreen(
+                                preserveConfigByDefault = uiState.preserveConfigByDefault,
+                                canRequestInstalls = apkInstaller.canRequestInstalls(),
+                                bridgeStatus = uiState.bridgeStatus,
+                                onPreserveConfigChange = {
+                                    viewModel.setPreserveConfigByDefault(it)
+                                },
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+private fun NavHostController.navigateTopLevel(route: String) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) {
+            saveState = true
+        }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+@Composable
+private fun DepotBottomBar(navController: NavHostController) {
+    NavigationBar {
+        val navBackStackEntry by navController.currentBackStackEntryAsState()
+        val currentDestination = navBackStackEntry?.destination
+        DepotDestination.entries.forEach { destination ->
+            val label = stringResource(destination.labelRes)
+            val selected = currentDestination?.hierarchy?.any {
+                it.route == destination.route
+            } == true
+            NavigationBarItem(
+                icon = { Icon(destination.icon, contentDescription = label) },
+                label = { Text(label) },
+                selected = selected,
+                onClick = { navController.navigateTopLevel(destination.route) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DepotNavRail(navController: NavHostController) {
+    NavigationRail(modifier = Modifier.fillMaxHeight()) {
+        val navBackStackEntry by navController.currentBackStackEntryAsState()
+        val currentDestination = navBackStackEntry?.destination
+        DepotDestination.entries.forEach { destination ->
+            val label = stringResource(destination.labelRes)
+            val selected = currentDestination?.hierarchy?.any {
+                it.route == destination.route
+            } == true
+            NavigationRailItem(
+                icon = { Icon(destination.icon, contentDescription = label) },
+                label = { Text(label) },
+                selected = selected,
+                onClick = { navController.navigateTopLevel(destination.route) },
+            )
         }
     }
 }
@@ -299,7 +354,10 @@ private fun PackageDetailsDialog(
                 Text(pkg.description, style = MaterialTheme.typography.bodyMedium)
                 Text("Category: ${pkg.primaryCategory}", style = MaterialTheme.typography.bodySmall)
                 if (pkg.tags.isNotEmpty()) {
-                    Text("Tags: ${pkg.tags.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Tags: ${pkg.tags.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 Text("License: ${pkg.license}", style = MaterialTheme.typography.bodySmall)
                 Text(

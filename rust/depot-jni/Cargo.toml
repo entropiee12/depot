@@ -14,14 +14,19 @@ name = "depot_jni"
 crate-type = ["rlib", "cdylib"]
 
 [features]
-default = []
-# Enable once `libdepot` is merged and pinned via git dependency.
-libdepot-engine = []
+default = ["libdepot-engine"]
+libdepot-engine = ["dep:depot-engine", "dep:serde", "dep:serde_json"]
 # Enable when building Android `.so` artifacts with `cargo-ndk`.
 jni-bindings = ["dep:jni"]
 
 [dependencies]
+depot-engine = { git = "https://github.com/entropiee12/libdepot.git", rev = "32bcf343cc80d44a333a72c01f553a5af423806a", optional = true }
 jni = { version = "0.21", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints.rust]
 unsafe_code = "deny"
