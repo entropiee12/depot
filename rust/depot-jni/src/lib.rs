@@ -24,8 +24,6 @@ use depot_engine::abi::Arch;
 use depot_engine::db::ConfigPolicy;
 #[cfg(feature = "libdepot-engine")]
 use depot_engine::ffi::{EngineHandle, LIBDEPOT_ABI_VERSION};
-#[cfg(feature = "libdepot-engine")]
-use depot_engine::trust::validate_repo_url;
 
 /// Canonical mapping between `.dpk` architecture names, Android ABIs, and Rust
 /// Android target triples (matching `depot-format`).
@@ -190,8 +188,9 @@ fn parse_config_policy(value: &str) -> Result<ConfigPolicy, BridgeError> {
     match value.trim().to_ascii_lowercase().as_str() {
         "preserve" => Ok(ConfigPolicy::Preserve),
         "replace" => Ok(ConfigPolicy::Replace),
+        "remove" => Ok(ConfigPolicy::Remove),
         other => Err(BridgeError::InvalidInput(format!(
-            "unknown config policy '{other}' (expected preserve|replace)"
+            "unknown config policy '{other}' (expected preserve|replace|remove)"
         ))),
     }
 }
@@ -233,9 +232,8 @@ pub fn init_engine(root_dir: &str, arch: &str) -> Result<String, BridgeError> {
 
     #[cfg(feature = "libdepot-engine")]
     {
-        let parsed_arch = Arch::parse(arch).ok_or_else(|| {
-            BridgeError::InvalidInput(format!("unsupported architecture '{arch}'"))
-        })?;
+        let parsed_arch =
+            Arch::parse(arch).map_err(|e| BridgeError::InvalidInput(e.to_string()))?;
         let path = PathBuf::from(root);
         let mut handle = EngineHandle::open(&path, parsed_arch)
             .map_err(|e| BridgeError::Engine(e.to_string()))?;
@@ -473,10 +471,7 @@ pub fn get_config_pref_json(package_id: &str, rel_path: &str) -> Result<String, 
             let pref = handle
                 .get_config_pref(id, path)
                 .map_err(|e| BridgeError::Engine(e.to_string()))?;
-            let wire = pref.map(|p| match p {
-                ConfigPolicy::Preserve => "preserve",
-                ConfigPolicy::Replace => "replace",
-            });
+            let wire = pref.map(ConfigPolicy::as_str);
             serde_json::to_string(&wire).map_err(|e| BridgeError::Engine(e.to_string()))
         })
     }
@@ -543,27 +538,18 @@ pub fn sync_repo_json(
     #[cfg(feature = "libdepot-engine")]
     {
         check_cancelled()?;
-        let meta_url = validate_repo_url(rid, metadata_base_url)
-            .map_err(|e| BridgeError::InvalidInput(e.to_string()))?;
-        let targets_url = validate_repo_url(rid, targets_base_url)
-            .map_err(|e| BridgeError::InvalidInput(e.to_string()))?;
-        let repo = with_engine(|handle| {
+        let targets = with_engine(|handle| {
             handle
                 .sync_repo(
                     rid,
-                    meta_url.as_str(),
-                    targets_url.as_str(),
+                    metadata_base_url,
+                    targets_base_url,
                     trusted_root_json.as_bytes(),
                 )
-                .map_err(|e| BridgeError::Engine(e.to_string()))
+                .map_err(|e| BridgeError::InvalidInput(e.to_string()))
         })?;
-        let targets: Vec<String> = repo.targets().map(|(k, _)| k.to_string()).collect();
         let summary = serde_json::json!({
             "repo_id": rid,
-            "root_version": repo.root_version(),
-            "timestamp_version": repo.timestamp_version(),
-            "snapshot_version": repo.snapshot_version(),
-            "targets_version": repo.targets_version(),
             "targets": targets,
         });
         serde_json::to_string(&summary).map_err(|e| BridgeError::Engine(e.to_string()))
