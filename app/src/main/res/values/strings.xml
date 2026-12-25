@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="app_name">Depot</string>
+    <string name="nav_installed">Installed</string>
+    <string name="nav_browse">Browse</string>
+    <string name="nav_updates">Updates</string>
+    <string name="nav_sources">Sources</string>
+    <string name="nav_settings">Settings</string>
+</resources>

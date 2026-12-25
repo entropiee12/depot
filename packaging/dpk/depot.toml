@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Distribution manifest for depot.dpk (does NOT bundle libdepot).
+
+schema_version = 1
+
+[package]
+id = "org.depot.android"
+name = "Depot"
+version = "0.1.0-alpha.1"
+description = "General-purpose Android package manager frontend"
+license = "GPL-3.0-or-later"
+category = "system"
+tags = ["package-manager", "android", "gui"]
+homepage = "https://github.com/entropiee12/depot"
+authors = ["Depot Contributors"]
+
+[compatibility]
+architectures = ["arm64", "x86_64"]
+
+[[dependencies]]
+id = "libdepot"
+version = ">=0.1.0, <0.2.0"
+optional = false
+abi = "0.1.0"
+reason = "Core package-management engine runtime dependency (never bundled in DPKs)"
