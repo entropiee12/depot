@@ -1,15 +1,15 @@
-# Project: Depot (umbrella)
+# Project: Depot
 
 ## Purpose
-Coordination repository for the Depot ecosystem: authoritative roadmap, ecosystem
-documentation, and release coordination. Contains no product code.
+Main Kotlin Android application (`org.depot.android`) and frontend-specific Rust
+bridge (`rust/depot-jni`) for the Depot package manager.
 
 ## Scope
-In scope: ecosystem overview, roadmap, cross-repo process, release notes index.
-Out of scope: engine implementation (libdepot), CLI, SDK, specifications (depot-spec).
+In scope: Android UI, `PackageManager`/`PackageInstaller` integration,
+frontend-specific JNI bridge, packaging notes for `depot.apk` and `depot.dpk`.
 
-## Relationship to the ecosystem
-Parent project for `libdepot`, `depot-cli`, `depot-sdk`, `depot-spec`. Keeps them aligned.
+Out of scope: core engine (`libdepot`), shared format library (`depot-format`),
+CLI (`depot-cli`), SDK (`depot-sdk`), and authoritative specs (`depot-spec`).
 
-## Owners
-Maintained by the Depot maintainers. See repository metadata for contacts.
+## License
+Code: `GPL-3.0-or-later`. Documentation: `CC BY-SA 4.0`.

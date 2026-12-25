@@ -1,7 +1,23 @@
 # Rust
 /target
+**/target/
 **/*.rs.bk
 Cargo.lock.orig
+
+# Gradle / Android
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+captures/
+.externalNativeBuild/
+.cxx/
+app/src/main/jniLibs/
 
 # Generated / coverage
 coverage/
@@ -23,7 +39,6 @@ Thumbs.db
 *.pem
 *.key
 *.p12
-*.keystore
 *secret*
 !**/README.md
 

@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package org.depot.android.data.model
+
+/**
+ * Canonical ABI mapping matching `depot-format` and `rust/depot-jni`.
+ */
+enum class AbiMapping(
+    val dpkArch: String,
+    val androidAbi: String,
+    val rustAndroidTarget: String,
+) {
+    ARM64(
+        dpkArch = "arm64",
+        androidAbi = "arm64-v8a",
+        rustAndroidTarget = "aarch64-linux-android",
+    ),
+    X86_64(
+        dpkArch = "x86_64",
+        androidAbi = "x86_64",
+        rustAndroidTarget = "x86_64-linux-android",
+    ),
+    ;
+
+    companion object {
+        fun fromAny(value: String): AbiMapping? = when (value.trim()) {
+            "arm64", "aarch64", "arm64-v8a", "aarch64-linux-android" -> ARM64
+            "x86_64", "amd64", "x86_64-linux-android" -> X86_64
+            else -> null
+        }
+
+        val supportedAndroidAbis: Set<String> = entries.mapTo(linkedSetOf()) { it.androidAbi }
+    }
+}
+
+enum class DistributionMode(val wireName: String, val bundlesLibdepot: Boolean) {
+    APK("depot.apk", true),
+    DPK("depot.dpk", false),
+}
+
+enum class PackageOrigin(val label: String) {
+    ANDROID_PACKAGE_MANAGER("Android"),
+    DEPOT_ENGINE("Depot"),
+}
+
+data class InstalledEntry(
+    val id: String,
+    val name: String,
+    val versionName: String,
+    val versionCode: Long,
+    val origin: PackageOrigin,
+    val category: String = "apps",
+)
+
+data class PackageSummary(
+    val id: String,
+    val name: String,
+    val version: String,
+    val summary: String,
+    val primaryCategory: String,
+    val tags: List<String>,
+    val repositoryId: String,
+    val architectures: List<String>,
+    val license: String = "Unknown",
+    val description: String = summary,
+)
+
+data class UpdateItem(
+    val id: String,
+    val name: String,
+    val currentVersion: String,
+    val availableVersion: String,
+    val repositoryId: String,
+)
+
+data class RepositorySource(
+    val id: String,
+    val name: String,
+    val url: String,
+    val priority: Int,
+    val enabled: Boolean = true,
+) {
+    companion object {
+        /**
+         * Returns enabled repositories ordered by ascending priority value
+         * (lower number = higher precedence), breaking ties by id.
+         */
+        fun orderedEnabled(sources: List<RepositorySource>): List<RepositorySource> =
+            sources
+                .filter { it.enabled }
+                .sortedWith(compareBy<RepositorySource> { it.priority }.thenBy { it.id })
+    }
+}
+
+data class BridgeStatus(
+    val nativeLoaded: Boolean,
+    val engineVersion: String,
+    val distributionMode: String,
+    val supportedAbis: List<String>,
+    val detail: String,
+)
+
+sealed interface TransactionState {
+    data object Idle : TransactionState
+    data class InProgress(val label: String) : TransactionState
+    data class Completed(val message: String) : TransactionState
+    data class Error(val message: String) : TransactionState
+}
+
+sealed interface PendingConfirmation {
+    data class Install(val pkg: PackageSummary) : PendingConfirmation
+    data class Update(val item: UpdateItem) : PendingConfirmation
+    data class UpdateAll(val items: List<UpdateItem>) : PendingConfirmation
+    data class Remove(val entry: InstalledEntry) : PendingConfirmation
+    data class RemoveSource(val source: RepositorySource) : PendingConfirmation
+}
+
+sealed interface InstallResult {
+    data class PendingUserAction(val sessionId: Int) : InstallResult
+    data class Success(val sessionId: Int, val packageName: String?) : InstallResult
+    data class Failure(val sessionId: Int, val status: Int, val message: String) : InstallResult
+}
