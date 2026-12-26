@@ -199,7 +199,19 @@ jobs:
           profile: Nexus 6
           disable-animations: true
           script: |
-            adb shell rm -rf /data/local/tmp/depot-e2e
+            adb shell rm -rf /data/local/tmp/depot-e2e /data/local/tmp/depot-screenshots
+            adb shell mkdir -p /data/local/tmp/depot-screenshots
+            adb shell chmod -R a+rwx /data/local/tmp/depot-screenshots
             adb push "${RUNNER_TEMP}/depot-e2e" /data/local/tmp/depot-e2e
             adb shell chmod -R a+rX /data/local/tmp/depot-e2e
             ./gradlew --no-daemon connectedApkDebugAndroidTest
+            mkdir -p "${RUNNER_TEMP}/depot-screenshots"
+            adb pull /data/local/tmp/depot-screenshots "${RUNNER_TEMP}/" || true
+
+      - name: Upload emulator screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: depot-emulator-screenshots
+          path: ${{ runner.temp }}/depot-screenshots/*.png
+          if-no-files-found: warn
