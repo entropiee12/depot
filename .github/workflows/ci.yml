@@ -168,7 +168,11 @@ jobs:
           echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
           yes | "${SDKMANAGER}" --licenses > /dev/null || true
-          "${SDKMANAGER}" "ndk;27.2.12479018"
+          "${SDKMANAGER}" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018" >> "${GITHUB_ENV}"
           rustup target add x86_64-linux-android
           cargo install cargo-ndk --locked --version 3.5.4
@@ -178,6 +182,14 @@ jobs:
         run: |
           cargo ndk -t x86_64 -o ../../app/src/main/jniLibs build --release --features jni-bindings
 
+      - name: Build disposable signed test APK and TUF 1.0 repo
+        env:
+          ANDROID_BUILD_TOOLS_VERSION: "35.0.0"
+          ANDROID_COMPILE_SDK: "35"
+        run: |
+          chmod +x scripts/e2e/build-test-repo.sh
+          ./scripts/e2e/build-test-repo.sh "${RUNNER_TEMP}/depot-e2e"
+
       - name: Run instrumentation tests on Android emulator (API 34 x86_64)
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -186,4 +198,8 @@ jobs:
           arch: x86_64
           profile: Nexus 6
           disable-animations: true
-          script: ./gradlew --no-daemon connectedApkDebugAndroidTest
+          script: |
+            adb shell rm -rf /data/local/tmp/depot-e2e
+            adb push "${RUNNER_TEMP}/depot-e2e" /data/local/tmp/depot-e2e
+            adb shell chmod -R a+rX /data/local/tmp/depot-e2e
+            ./gradlew --no-daemon connectedApkDebugAndroidTest

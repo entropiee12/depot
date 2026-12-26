@@ -24,6 +24,13 @@ use depot_engine::abi::Arch;
 use depot_engine::db::ConfigPolicy;
 #[cfg(feature = "libdepot-engine")]
 use depot_engine::ffi::{EngineHandle, LIBDEPOT_ABI_VERSION};
+#[cfg(feature = "libdepot-engine")]
+use depot_engine::trust::{validate_repo_url, VerifiedRepository};
+
+#[cfg(feature = "libdepot-engine")]
+const MAX_INDEX_BYTES: u64 = 16 * 1024 * 1024;
+#[cfg(feature = "libdepot-engine")]
+const MAX_TARGET_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Canonical mapping between `.dpk` architecture names, Android ABIs, and Rust
 /// Android target triples (matching `depot-format`).
@@ -573,6 +580,134 @@ pub fn sync_repo_json(
     }
 }
 
+/// Loads a verified TUF repository and returns the raw verified index JSON
+/// target (e.g. `index.json`). Refuses plaintext `http://` URLs.
+pub fn fetch_repo_index_json(
+    repo_id: &str,
+    metadata_base_url: &str,
+    targets_base_url: &str,
+    trusted_root_json: &str,
+    index_target_path: &str,
+) -> Result<String, BridgeError> {
+    let rid = repo_id.trim();
+    let target = index_target_path.trim();
+    if rid.is_empty() || target.is_empty() {
+        return Err(BridgeError::InvalidInput(
+            "repo_id and index_target_path must not be empty".to_owned(),
+        ));
+    }
+    if target.starts_with('/') || target.split('/').any(|seg| seg == "..") {
+        return Err(BridgeError::InvalidInput(
+            "index_target_path must be a safe relative path".to_owned(),
+        ));
+    }
+
+    #[cfg(feature = "libdepot-engine")]
+    {
+        check_cancelled()?;
+        let meta_url = url::Url::parse(metadata_base_url)
+            .map_err(|e| BridgeError::InvalidInput(format!("invalid metadata URL: {e}")))?;
+        let targets_url = url::Url::parse(targets_base_url)
+            .map_err(|e| BridgeError::InvalidInput(format!("invalid targets URL: {e}")))?;
+        validate_repo_url(rid, &meta_url).map_err(|e| BridgeError::InvalidInput(e.to_string()))?;
+        validate_repo_url(rid, &targets_url)
+            .map_err(|e| BridgeError::InvalidInput(e.to_string()))?;
+        let datastore = with_engine(|handle| Ok(handle.repo_datastore_dir(rid)))?;
+        let repo = VerifiedRepository::load_blocking(
+            rid,
+            meta_url,
+            targets_url,
+            trusted_root_json.as_bytes(),
+            &datastore,
+        )
+        .map_err(|e| BridgeError::Engine(e.to_string()))?;
+        let bytes = repo
+            .read_target_bytes_blocking(target, MAX_INDEX_BYTES)
+            .map_err(|e| BridgeError::Engine(e.to_string()))?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|e| BridgeError::Engine(format!("invalid index JSON: {e}")))?;
+        serde_json::to_string(&value).map_err(|e| BridgeError::Engine(e.to_string()))
+    }
+    #[cfg(not(feature = "libdepot-engine"))]
+    {
+        let _ = (metadata_base_url, targets_base_url, trusted_root_json);
+        Err(BridgeError::EngineUnavailable(
+            "built without libdepot-engine feature",
+        ))
+    }
+}
+
+/// Downloads a TUF-verified target file (length + SHA-256 verified by `tough`)
+/// and writes it atomically to `dest_path`. Refuses plaintext `http://` URLs.
+pub fn fetch_target_to_file(
+    repo_id: &str,
+    metadata_base_url: &str,
+    targets_base_url: &str,
+    trusted_root_json: &str,
+    target_path: &str,
+    dest_path: &str,
+) -> Result<String, BridgeError> {
+    let rid = repo_id.trim();
+    let target = target_path.trim();
+    let dest = dest_path.trim();
+    if rid.is_empty() || target.is_empty() || dest.is_empty() {
+        return Err(BridgeError::InvalidInput(
+            "repo_id, target_path, and dest_path must not be empty".to_owned(),
+        ));
+    }
+    if target.starts_with('/') || target.split('/').any(|seg| seg == "..") {
+        return Err(BridgeError::InvalidInput(
+            "target_path must be a safe relative path".to_owned(),
+        ));
+    }
+
+    #[cfg(feature = "libdepot-engine")]
+    {
+        check_cancelled()?;
+        let meta_url = url::Url::parse(metadata_base_url)
+            .map_err(|e| BridgeError::InvalidInput(format!("invalid metadata URL: {e}")))?;
+        let targets_url = url::Url::parse(targets_base_url)
+            .map_err(|e| BridgeError::InvalidInput(format!("invalid targets URL: {e}")))?;
+        validate_repo_url(rid, &meta_url).map_err(|e| BridgeError::InvalidInput(e.to_string()))?;
+        validate_repo_url(rid, &targets_url)
+            .map_err(|e| BridgeError::InvalidInput(e.to_string()))?;
+        let datastore = with_engine(|handle| Ok(handle.repo_datastore_dir(rid)))?;
+        let repo = VerifiedRepository::load_blocking(
+            rid,
+            meta_url,
+            targets_url,
+            trusted_root_json.as_bytes(),
+            &datastore,
+        )
+        .map_err(|e| BridgeError::Engine(e.to_string()))?;
+        let bytes = repo
+            .read_target_bytes_blocking(target, MAX_TARGET_BYTES)
+            .map_err(|e| BridgeError::Engine(e.to_string()))?;
+        let out_path = PathBuf::from(dest);
+        if let Some(parent) = out_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| BridgeError::Engine(format!("create dest dir: {e}")))?;
+        }
+        let tmp_path = out_path.with_extension("tmp");
+        std::fs::write(&tmp_path, &bytes)
+            .map_err(|e| BridgeError::Engine(format!("write verified target: {e}")))?;
+        std::fs::rename(&tmp_path, &out_path)
+            .map_err(|e| BridgeError::Engine(format!("finalize verified target: {e}")))?;
+        let summary = serde_json::json!({
+            "path": dest,
+            "size_bytes": bytes.len(),
+        });
+        serde_json::to_string(&summary).map_err(|e| BridgeError::Engine(e.to_string()))
+    }
+    #[cfg(not(feature = "libdepot-engine"))]
+    {
+        let _ = (metadata_base_url, targets_base_url, trusted_root_json);
+        Err(BridgeError::EngineUnavailable(
+            "built without libdepot-engine feature",
+        ))
+    }
+}
+
 /// Validates and produces a structured install plan JSON for `(package_id, version)`.
 pub fn plan_install(package_id: &str, version: &str) -> Result<String, BridgeError> {
     let id = package_id.trim();
@@ -909,6 +1044,50 @@ pub mod jni_exports {
         guarded_json(&env, || super::sync_repo_json(&rid, &meta, &targets, &root))
     }
 
+    /// Fetches and verifies a repository index JSON target via `tough` 0.24.
+    #[no_mangle]
+    pub extern "system" fn Java_org_depot_android_data_bridge_DepotBridge_nativeFetchRepoIndexJson(
+        mut env: JNIEnv<'_>,
+        _obj: JObject<'_>,
+        repo_id: JString<'_>,
+        metadata_base_url: JString<'_>,
+        targets_base_url: JString<'_>,
+        trusted_root_json: JString<'_>,
+        index_target_path: JString<'_>,
+    ) -> jstring {
+        let rid = read_jstring(&mut env, &repo_id);
+        let meta = read_jstring(&mut env, &metadata_base_url);
+        let targets = read_jstring(&mut env, &targets_base_url);
+        let root = read_jstring(&mut env, &trusted_root_json);
+        let index_path = read_jstring(&mut env, &index_target_path);
+        guarded_json(&env, || {
+            super::fetch_repo_index_json(&rid, &meta, &targets, &root, &index_path)
+        })
+    }
+
+    /// Downloads a TUF-verified target file atomically to `dest_path`.
+    #[no_mangle]
+    pub extern "system" fn Java_org_depot_android_data_bridge_DepotBridge_nativeFetchTargetToFile(
+        mut env: JNIEnv<'_>,
+        _obj: JObject<'_>,
+        repo_id: JString<'_>,
+        metadata_base_url: JString<'_>,
+        targets_base_url: JString<'_>,
+        trusted_root_json: JString<'_>,
+        target_path: JString<'_>,
+        dest_path: JString<'_>,
+    ) -> jstring {
+        let rid = read_jstring(&mut env, &repo_id);
+        let meta = read_jstring(&mut env, &metadata_base_url);
+        let targets = read_jstring(&mut env, &targets_base_url);
+        let root = read_jstring(&mut env, &trusted_root_json);
+        let target = read_jstring(&mut env, &target_path);
+        let dest = read_jstring(&mut env, &dest_path);
+        guarded_json(&env, || {
+            super::fetch_target_to_file(&rid, &meta, &targets, &root, &target, &dest)
+        })
+    }
+
     /// Plans an install operation and returns wrapped JSON.
     #[no_mangle]
     pub extern "system" fn Java_org_depot_android_data_bridge_DepotBridge_nativePlanInstall(
@@ -1034,13 +1213,34 @@ mod tests {
         let plan = plan_install("org.example.pkg", "1.0.0").expect("plan_install");
         assert!(plan.contains("\"action\":\"install\""));
 
-        // Plaintext HTTP downgrade rejected
+        // Plaintext HTTP downgrade and unsafe target paths rejected
         assert!(matches!(
             sync_repo_json(
                 "test",
                 "http://example.org/meta",
                 "http://example.org/targets",
                 "{}"
+            ),
+            Err(BridgeError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            fetch_repo_index_json(
+                "test",
+                "http://example.org/meta",
+                "http://example.org/targets",
+                "{}",
+                "index.json"
+            ),
+            Err(BridgeError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            fetch_target_to_file(
+                "test",
+                "https://example.org/meta",
+                "https://example.org/targets",
+                "{}",
+                "../escape.apk",
+                "/tmp/out.apk"
             ),
             Err(BridgeError::InvalidInput(_))
         ));

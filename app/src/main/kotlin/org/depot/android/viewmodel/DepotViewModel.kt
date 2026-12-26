@@ -2,8 +2,10 @@
 
 package org.depot.android.viewmodel
 
+import android.content.pm.PackageInstaller
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,9 +17,12 @@ import org.depot.android.data.bridge.BridgeClient
 import org.depot.android.data.bridge.DepotBridge
 import org.depot.android.data.model.BridgeResponse
 import org.depot.android.data.model.BridgeStatus
+import org.depot.android.data.model.InstallFlowState
+import org.depot.android.data.model.InstallResult
 import org.depot.android.data.model.InstalledEntry
 import org.depot.android.data.model.PackageSummary
 import org.depot.android.data.model.PendingConfirmation
+import org.depot.android.data.model.RepoIndexParser
 import org.depot.android.data.model.RepositorySource
 import org.depot.android.data.model.TransactionState
 import org.depot.android.data.model.UpdateItem
@@ -37,6 +42,7 @@ data class DepotUiState(
     val selectedPackage: PackageSummary? = null,
     val pendingConfirmation: PendingConfirmation? = null,
     val transactionState: TransactionState = TransactionState.Idle,
+    val installFlowState: InstallFlowState = InstallFlowState.Idle,
     val statusMessage: String? = null,
 ) {
     val filteredCatalog: List<PackageSummary>
@@ -81,7 +87,11 @@ class DepotViewModel(
     private val apkDiscovery: ApkDiscovery? = null,
     private val sourceStore: SourceStore? = null,
     private val bridgeClient: BridgeClient = DepotBridge,
+    private val verifiedApkDir: File? = null,
+    private val apkInstallCallback: ((pkg: PackageSummary, localFile: File) -> Int)? = null,
 ) : ViewModel() {
+
+    private var activeInstallPackageName: String? = null
 
     private val _uiState = MutableStateFlow(
         DepotUiState(
@@ -124,8 +134,12 @@ class DepotViewModel(
         _uiState.update { it.copy(pendingConfirmation = null) }
         when (pending) {
             is PendingConfirmation.Install -> {
-                executeBridgeAction("Installing ${pending.pkg.name}") {
-                    bridgeClient.planInstall(pending.pkg.id, pending.pkg.version)
+                if (pending.pkg.apkTargetPath.isNotBlank() && verifiedApkDir != null && apkInstallCallback != null) {
+                    downloadAndInstallPackage(pending.pkg)
+                } else {
+                    executeBridgeAction("Installing ${pending.pkg.name}") {
+                        bridgeClient.planInstall(pending.pkg.id, pending.pkg.version)
+                    }
                 }
             }
             is PendingConfirmation.Update -> {
@@ -244,16 +258,188 @@ class DepotViewModel(
         }
     }
 
-    fun syncSource(source: RepositorySource) {
+    fun fetchRepoIndex(source: RepositorySource, indexTargetPath: String = "index.json") {
         val base = source.url.trimEnd('/')
-        executeBridgeAction("Syncing ${source.name}") {
-            bridgeClient.syncRepoJson(
-                repoId = source.id,
-                metadataBaseUrl = "$base/metadata",
-                targetsBaseUrl = "$base/targets",
-                trustedRootJson = source.trustedRootPem,
+        _uiState.update { it.copy(transactionState = TransactionState.InProgress("Syncing ${source.name}")) }
+        try {
+            val response = BridgeResponse.parse(
+                bridgeClient.fetchRepoIndexJson(
+                    repoId = source.id,
+                    metadataBaseUrl = "$base/metadata",
+                    targetsBaseUrl = "$base/targets",
+                    trustedRootJson = source.trustedRootPem,
+                    indexTargetPath = indexTargetPath,
+                ),
+            )
+            if (!response.ok) {
+                val message = response.error ?: "Repository verification failed"
+                _uiState.update {
+                    it.copy(
+                        transactionState = TransactionState.Error(message),
+                        statusMessage = message,
+                    )
+                }
+                return
+            }
+            val parsed = RepoIndexParser.parsePackages(response.raw, source.id)
+            _uiState.update { state ->
+                val remaining = state.catalog.filterNot { it.repositoryId == source.id }
+                val msg = "Synced ${parsed.size} package(s) from ${source.name}"
+                state.copy(
+                    catalog = remaining + parsed,
+                    transactionState = TransactionState.Completed(msg),
+                    statusMessage = msg,
+                )
+            }
+        } catch (t: Throwable) {
+            val message = t.message ?: "Repository sync failed"
+            _uiState.update {
+                it.copy(
+                    transactionState = TransactionState.Error(message),
+                    statusMessage = message,
+                )
+            }
+        }
+    }
+
+    fun downloadAndInstallPackage(pkg: PackageSummary) {
+        val source = _uiState.value.sources.firstOrNull { it.id == pkg.repositoryId }
+        if (source == null) {
+            val msg = "Repository '${pkg.repositoryId}' not configured."
+            _uiState.update {
+                it.copy(
+                    installFlowState = InstallFlowState.Failed(pkg.name, msg),
+                    transactionState = TransactionState.Error(msg),
+                    statusMessage = msg,
+                )
+            }
+            return
+        }
+        val outDir = verifiedApkDir
+        val installer = apkInstallCallback
+        if (pkg.apkTargetPath.isBlank() || outDir == null || installer == null) {
+            val msg = "No APK target or installer configured for ${pkg.name}."
+            _uiState.update {
+                it.copy(
+                    installFlowState = InstallFlowState.Failed(pkg.name, msg),
+                    transactionState = TransactionState.Error(msg),
+                    statusMessage = msg,
+                )
+            }
+            return
+        }
+
+        val base = source.url.trimEnd('/')
+        val safeName = pkg.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val destFile = File(outDir, "$safeName-${pkg.version}.apk")
+        activeInstallPackageName = pkg.name
+        _uiState.update {
+            it.copy(
+                installFlowState = InstallFlowState.Downloading(pkg.name),
+                transactionState = TransactionState.InProgress("Downloading verified ${pkg.name}"),
             )
         }
+        try {
+            val response = BridgeResponse.parse(
+                bridgeClient.fetchTargetToFile(
+                    repoId = source.id,
+                    metadataBaseUrl = "$base/metadata",
+                    targetsBaseUrl = "$base/targets",
+                    trustedRootJson = source.trustedRootPem,
+                    targetPath = pkg.apkTargetPath,
+                    destPath = destFile.absolutePath,
+                ),
+            )
+            if (!response.ok) {
+                val message = response.error ?: "Verified download failed"
+                activeInstallPackageName = null
+                _uiState.update {
+                    it.copy(
+                        installFlowState = InstallFlowState.Failed(pkg.name, message),
+                        transactionState = TransactionState.Error(message),
+                        statusMessage = message,
+                    )
+                }
+                return
+            }
+            val sessionId = installer(pkg, destFile)
+            _uiState.update {
+                it.copy(
+                    installFlowState = InstallFlowState.AwaitingUserConfirmation(pkg.name, sessionId),
+                    transactionState = TransactionState.InProgress(
+                        "Awaiting Android confirmation for ${pkg.name}",
+                    ),
+                )
+            }
+        } catch (t: Throwable) {
+            val message = t.message ?: "Install failed"
+            activeInstallPackageName = null
+            _uiState.update {
+                it.copy(
+                    installFlowState = InstallFlowState.Failed(pkg.name, message),
+                    transactionState = TransactionState.Error(message),
+                    statusMessage = message,
+                )
+            }
+        }
+    }
+
+    fun onInstallResult(result: InstallResult) {
+        val pkgName = activeInstallPackageName ?: "Package"
+        when (result) {
+            is InstallResult.PendingUserAction -> {
+                _uiState.update {
+                    it.copy(
+                        installFlowState = InstallFlowState.AwaitingUserConfirmation(
+                            pkgName,
+                            result.sessionId,
+                        ),
+                        transactionState = TransactionState.InProgress(
+                            "Awaiting Android confirmation for $pkgName",
+                        ),
+                    )
+                }
+            }
+            is InstallResult.Success -> {
+                activeInstallPackageName = null
+                val name = result.packageName ?: pkgName
+                val msg = "Installed $name"
+                _uiState.update {
+                    it.copy(
+                        installFlowState = InstallFlowState.Installed(name),
+                        transactionState = TransactionState.Completed(msg),
+                        statusMessage = msg,
+                    )
+                }
+                refreshInstalled()
+            }
+            is InstallResult.Failure -> {
+                activeInstallPackageName = null
+                if (result.status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+                    val msg = "Installation cancelled for $pkgName. You can retry."
+                    _uiState.update {
+                        it.copy(
+                            installFlowState = InstallFlowState.Cancelled(pkgName),
+                            transactionState = TransactionState.Completed(msg),
+                            statusMessage = msg,
+                        )
+                    }
+                } else {
+                    val msg = result.message.ifBlank { "Installation failed (status ${result.status})" }
+                    _uiState.update {
+                        it.copy(
+                            installFlowState = InstallFlowState.Failed(pkgName, msg),
+                            transactionState = TransactionState.Error(msg),
+                            statusMessage = msg,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun syncSource(source: RepositorySource) {
+        fetchRepoIndex(source)
     }
 
     fun recoverEngine() {

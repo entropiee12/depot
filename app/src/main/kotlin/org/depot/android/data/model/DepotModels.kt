@@ -63,6 +63,9 @@ data class PackageSummary(
     val architectures: List<String>,
     val license: String = "Unknown",
     val description: String = summary,
+    val apkTargetPath: String = "",
+    val sha256: String = "",
+    val sizeBytes: Long = 0L,
 )
 
 data class UpdateItem(
@@ -176,4 +179,80 @@ sealed interface InstallResult {
     data class PendingUserAction(val sessionId: Int) : InstallResult
     data class Success(val sessionId: Int, val packageName: String?) : InstallResult
     data class Failure(val sessionId: Int, val status: Int, val message: String) : InstallResult
+}
+
+sealed interface InstallFlowState {
+    data object Idle : InstallFlowState
+    data class Downloading(val packageName: String) : InstallFlowState
+    data class AwaitingUserConfirmation(val packageName: String, val sessionId: Int) : InstallFlowState
+    data class Installed(val packageName: String) : InstallFlowState
+    data class Cancelled(val packageName: String) : InstallFlowState
+    data class Failed(val packageName: String, val message: String) : InstallFlowState
+}
+
+/**
+ * Parser for verified repository `index.json` documents returned by
+ * `DepotBridge.fetchRepoIndexJson`. Uses Android's built-in `org.json`
+ * (zero extra production APK dependencies; `org.json:json` on JVM unit tests).
+ */
+object RepoIndexParser {
+    fun parsePackages(json: String, repositoryId: String): List<PackageSummary> {
+        val root = try {
+            org.json.JSONObject(json)
+        } catch (_: org.json.JSONException) {
+            return emptyList()
+        }
+
+        val payload = root.optJSONObject("data") ?: root
+        val packagesArray = payload.optJSONArray("packages") ?: return emptyList()
+
+        val results = mutableListOf<PackageSummary>()
+        for (i in 0 until packagesArray.length()) {
+            val obj = packagesArray.optJSONObject(i) ?: continue
+            val id = obj.optString("id").trim()
+            val version = obj.optString("version").trim()
+            if (id.isEmpty() || version.isEmpty()) continue
+
+            val name = obj.optString("name").ifBlank { id }
+            val summary = obj.optString("summary", "")
+            val primaryCategory = obj.optString("primaryCategory")
+                .ifBlank { obj.optString("category") }
+                .ifBlank { "apps" }
+            val tags = readStringArray(obj.optJSONArray("tags"))
+            val architectures = readStringArray(obj.optJSONArray("architectures"))
+                .ifEmpty { listOf("arm64", "x86_64") }
+            val license = obj.optString("license").ifBlank { "Unknown" }
+            val description = obj.optString("description").ifBlank { summary }
+            val apkTargetPath = obj.optString("apkTargetPath", "")
+            val sha256 = obj.optString("sha256", "")
+            val sizeBytes = obj.optLong("sizeBytes", 0L)
+
+            results += PackageSummary(
+                id = id,
+                name = name,
+                version = version,
+                summary = summary,
+                primaryCategory = primaryCategory,
+                tags = tags,
+                repositoryId = repositoryId,
+                architectures = architectures,
+                license = license,
+                description = description,
+                apkTargetPath = apkTargetPath,
+                sha256 = sha256,
+                sizeBytes = sizeBytes,
+            )
+        }
+        return results
+    }
+
+    private fun readStringArray(array: org.json.JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        return buildList(array.length()) {
+            for (i in 0 until array.length()) {
+                val value = array.optString(i)
+                if (value.isNotBlank()) add(value)
+            }
+        }
+    }
 }
