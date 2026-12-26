@@ -191,44 +191,42 @@ sealed interface InstallFlowState {
 }
 
 /**
- * Pure-Kotlin parser for verified repository `index.json` documents returned
- * by `DepotBridge.fetchRepoIndexJson`.
+ * Parser for verified repository `index.json` documents returned by
+ * `DepotBridge.fetchRepoIndexJson`. Uses Android's built-in `org.json`
+ * (zero extra production APK dependencies; `org.json:json` on JVM unit tests).
  */
 object RepoIndexParser {
-    private val objectRegex = Regex("\\{([^{}]*)\\}")
-
     fun parsePackages(json: String, repositoryId: String): List<PackageSummary> {
-        val packagesStart = json.indexOf("\"packages\"")
-        val slice = if (packagesStart >= 0) {
-            val arrStart = json.indexOf('[', packagesStart)
-            val arrEnd = json.lastIndexOf(']')
-            if (arrStart >= 0 && arrEnd > arrStart) {
-                json.substring(arrStart + 1, arrEnd)
-            } else {
-                return emptyList()
-            }
-        } else {
+        val root = try {
+            org.json.JSONObject(json)
+        } catch (_: org.json.JSONException) {
             return emptyList()
         }
 
+        val payload = root.optJSONObject("data") ?: root
+        val packagesArray = payload.optJSONArray("packages") ?: return emptyList()
+
         val results = mutableListOf<PackageSummary>()
-        for (match in objectRegex.findAll(slice)) {
-            val body = match.groupValues[1]
-            val id = extractString(body, "id") ?: continue
-            val name = extractString(body, "name") ?: id
-            val version = extractString(body, "version") ?: continue
-            val summary = extractString(body, "summary") ?: ""
-            val primaryCategory = extractString(body, "primaryCategory")
-                ?: extractString(body, "category")
-                ?: "apps"
-            val tags = extractStringArray(body, "tags")
-            val architectures = extractStringArray(body, "architectures")
+        for (i in 0 until packagesArray.length()) {
+            val obj = packagesArray.optJSONObject(i) ?: continue
+            val id = obj.optString("id").trim()
+            val version = obj.optString("version").trim()
+            if (id.isEmpty() || version.isEmpty()) continue
+
+            val name = obj.optString("name").ifBlank { id }
+            val summary = obj.optString("summary", "")
+            val primaryCategory = obj.optString("primaryCategory")
+                .ifBlank { obj.optString("category") }
+                .ifBlank { "apps" }
+            val tags = readStringArray(obj.optJSONArray("tags"))
+            val architectures = readStringArray(obj.optJSONArray("architectures"))
                 .ifEmpty { listOf("arm64", "x86_64") }
-            val license = extractString(body, "license") ?: "Unknown"
-            val description = extractString(body, "description") ?: summary
-            val apkTargetPath = extractString(body, "apkTargetPath") ?: ""
-            val sha256 = extractString(body, "sha256") ?: ""
-            val sizeBytes = extractLong(body, "sizeBytes") ?: 0L
+            val license = obj.optString("license").ifBlank { "Unknown" }
+            val description = obj.optString("description").ifBlank { summary }
+            val apkTargetPath = obj.optString("apkTargetPath", "")
+            val sha256 = obj.optString("sha256", "")
+            val sizeBytes = obj.optLong("sizeBytes", 0L)
+
             results += PackageSummary(
                 id = id,
                 name = name,
@@ -248,42 +246,12 @@ object RepoIndexParser {
         return results
     }
 
-    private fun extractString(body: String, key: String): String? {
-        val regex = Regex("\"$key\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
-        return regex.find(body)?.groupValues?.get(1)?.let(::unescape)
-    }
-
-    private fun extractLong(body: String, key: String): Long? {
-        val regex = Regex("\"$key\"\\s*:\\s*(\\d+)")
-        return regex.find(body)?.groupValues?.get(1)?.toLongOrNull()
-    }
-
-    private fun extractStringArray(body: String, key: String): List<String> {
-        val regex = Regex("\"$key\"\\s*:\\s*\\[([^\\]]*)\\]")
-        val inner = regex.find(body)?.groupValues?.get(1) ?: return emptyList()
-        return Regex("\"((?:\\\\.|[^\"\\\\])*)\"")
-            .findAll(inner)
-            .map { unescape(it.groupValues[1]) }
-            .toList()
-    }
-
-    private fun unescape(input: String): String = buildString(input.length) {
-        var i = 0
-        while (i < input.length) {
-            val c = input[i]
-            if (c == '\\' && i + 1 < input.length) {
-                when (val next = input[i + 1]) {
-                    '"' -> append('"')
-                    '\\' -> append('\\')
-                    'n' -> append('\n')
-                    'r' -> append('\r')
-                    't' -> append('\t')
-                    else -> append(next)
-                }
-                i += 2
-            } else {
-                append(c)
-                i++
+    private fun readStringArray(array: org.json.JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        return buildList(array.length()) {
+            for (i in 0 until array.length()) {
+                val value = array.optString(i)
+                if (value.isNotBlank()) add(value)
             }
         }
     }

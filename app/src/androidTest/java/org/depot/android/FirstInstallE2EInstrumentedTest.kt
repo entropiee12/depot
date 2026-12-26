@@ -152,32 +152,51 @@ class FirstInstallE2EInstrumentedTest {
         )
         assertTrue("content:// URI expected", apkUri.scheme == "content")
 
-        // Launch ordinary PackageInstaller session and attempt UIAutomator confirmation
-        val installer = ApkInstaller(context)
-        val sessionId = installer.installFromUri(apkUri, pkg.name)
-        assertTrue("Expected non-negative PackageInstaller session ID", sessionId >= 0)
-
+        // Launch ordinary PackageInstaller session and complete system confirmation via UIAutomator.
+        // Test-harness only: allow REQUEST_INSTALL_PACKAGES via appops so API 34 shows the native
+        // Install confirmation dialog instead of redirecting to Settings.
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        val installBtn = device.wait(Until.findObject(By.text("Install")), 5_000)
-        if (installBtn != null) {
-            installBtn.click()
-            device.wait(Until.findObject(By.text("Done")), 10_000)
-        }
-
-        val installedSample = try {
-            context.packageManager.getPackageInfo("org.depot.sample", 0)
-            true
-        } catch (_: PackageManager.NameNotFoundException) {
-            false
-        }
-        android.util.Log.i(
-            "FirstInstallE2E",
-            "PackageInstaller session=$sessionId org.depot.sample installed=$installedSample canRequestInstalls=${installer.canRequestInstalls()}",
+        device.executeShellCommand("pm uninstall org.depot.sample")
+        device.executeShellCommand(
+            "appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow",
         )
+
+        val installer = ApkInstaller(context)
+        try {
+            val sessionId = installer.installFromUri(apkUri, pkg.name)
+            assertTrue("Expected non-negative PackageInstaller session ID", sessionId >= 0)
+
+            val installBtn = device.wait(Until.findObject(By.text("Install")), 10_000)
+                ?: device.wait(Until.findObject(By.textContains("INSTALL")), 5_000)
+            assertTrue(
+                "Expected Android PackageInstaller confirmation button ('Install') to appear for session $sessionId",
+                installBtn != null,
+            )
+            installBtn!!.click()
+
+            var installedVersion: String? = null
+            val deadline = System.currentTimeMillis() + 20_000L
+            while (System.currentTimeMillis() < deadline) {
+                installedVersion = try {
+                    context.packageManager.getPackageInfo("org.depot.sample", 0).versionName
+                } catch (_: PackageManager.NameNotFoundException) {
+                    null
+                }
+                if (installedVersion != null) break
+                Thread.sleep(500)
+            }
+            assertEquals(
+                "Expected org.depot.sample v1.0.0 to be installed via PackageInstaller",
+                "1.0.0",
+                installedVersion,
+            )
+        } finally {
+            // Test-harness cleanup only.
+            device.executeShellCommand("pm uninstall org.depot.sample")
+            DepotBridge.shutdownEngine()
+        }
 
         val parsedCheck = RepoIndexParser.parsePackages(fetchRes.raw, "x")
         assertTrue(parsedCheck.isEmpty()) // fetchRes is file summary, not index
-
-        DepotBridge.shutdownEngine()
     }
 }

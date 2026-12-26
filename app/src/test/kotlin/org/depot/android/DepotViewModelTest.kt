@@ -252,4 +252,41 @@ class DepotViewModelTest {
         assertTrue(vm.uiState.value.installFlowState is InstallFlowState.Cancelled)
         assertFalse(vm.uiState.value.transactionState is TransactionState.InProgress)
     }
+
+    @Test
+    fun repoIndexParserHandlesEscapedStringsReorderedFieldsAndMalformedInput() {
+        val trickyJson = """
+            {
+              "data": {
+                "packages": [
+                  {
+                    "sizeBytes": 4200,
+                    "tags": ["caf\u00e9", "a\"b", "line1\nline2"],
+                    "version": "2.1.0",
+                    "nested": { "ignored": true },
+                    "summary": "Line1\nLine2 with \"quotes\" and \\backslash\\ \u2605",
+                    "id": "org.depot.escaped",
+                    "primaryCategory": "utilities",
+                    "name": "Escaped \"App\""
+                  }
+                ]
+              },
+              "ok": true
+            }
+        """.trimIndent()
+        val parsed = RepoIndexParser.parsePackages(trickyJson, "repo-a")
+        assertEquals(1, parsed.size)
+        val pkg = parsed[0]
+        assertEquals("org.depot.escaped", pkg.id)
+        assertEquals("Escaped \"App\"", pkg.name)
+        assertEquals("2.1.0", pkg.version)
+        assertEquals("Line1\nLine2 with \"quotes\" and \\backslash\\ \u2605", pkg.summary)
+        assertEquals(listOf("caf\u00e9", "a\"b", "line1\nline2"), pkg.tags)
+        assertEquals(4200L, pkg.sizeBytes)
+
+        // Malformed and empty JSON fail closed to empty list
+        assertTrue(RepoIndexParser.parsePackages("{not valid json", "repo-a").isEmpty())
+        assertTrue(RepoIndexParser.parsePackages("", "repo-a").isEmpty())
+        assertTrue(RepoIndexParser.parsePackages("{\"packages\":\"nope\"}", "repo-a").isEmpty())
+    }
 }
