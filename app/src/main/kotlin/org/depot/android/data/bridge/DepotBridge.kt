@@ -140,6 +140,16 @@ object DepotBridge : BridgeClient {
             unavailableJson()
         }
 
+    override fun planUpgradeAllJson(
+        installedJson: String,
+        candidatesJson: String,
+    ): String =
+        if (isNativeLoaded) {
+            nativePlanUpgradeAllJson(installedJson, candidatesJson)
+        } else {
+            unavailableJson()
+        }
+
     override fun planInstall(packageId: String, version: String): String =
         if (isNativeLoaded) {
             nativePlanInstall(packageId, version)
@@ -192,6 +202,10 @@ object DepotBridge : BridgeClient {
         trustedRootJson: String,
         targetPath: String,
         destPath: String,
+    ): String
+    private external fun nativePlanUpgradeAllJson(
+        installedJson: String,
+        candidatesJson: String,
     ): String
     private external fun nativePlanInstall(packageId: String, version: String): String
     private external fun nativePlanRemove(packageId: String): String
