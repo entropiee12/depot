@@ -63,6 +63,9 @@ data class PackageSummary(
     val architectures: List<String>,
     val license: String = "Unknown",
     val description: String = summary,
+    val apkTargetPath: String = "",
+    val sha256: String = "",
+    val sizeBytes: Long = 0L,
 )
 
 data class UpdateItem(
@@ -176,4 +179,112 @@ sealed interface InstallResult {
     data class PendingUserAction(val sessionId: Int) : InstallResult
     data class Success(val sessionId: Int, val packageName: String?) : InstallResult
     data class Failure(val sessionId: Int, val status: Int, val message: String) : InstallResult
+}
+
+sealed interface InstallFlowState {
+    data object Idle : InstallFlowState
+    data class Downloading(val packageName: String) : InstallFlowState
+    data class AwaitingUserConfirmation(val packageName: String, val sessionId: Int) : InstallFlowState
+    data class Installed(val packageName: String) : InstallFlowState
+    data class Cancelled(val packageName: String) : InstallFlowState
+    data class Failed(val packageName: String, val message: String) : InstallFlowState
+}
+
+/**
+ * Pure-Kotlin parser for verified repository `index.json` documents returned
+ * by `DepotBridge.fetchRepoIndexJson`.
+ */
+object RepoIndexParser {
+    private val objectRegex = Regex("\\{([^{}]*)\\}")
+
+    fun parsePackages(json: String, repositoryId: String): List<PackageSummary> {
+        val packagesStart = json.indexOf("\"packages\"")
+        val slice = if (packagesStart >= 0) {
+            val arrStart = json.indexOf('[', packagesStart)
+            val arrEnd = json.lastIndexOf(']')
+            if (arrStart >= 0 && arrEnd > arrStart) {
+                json.substring(arrStart + 1, arrEnd)
+            } else {
+                return emptyList()
+            }
+        } else {
+            return emptyList()
+        }
+
+        val results = mutableListOf<PackageSummary>()
+        for (match in objectRegex.findAll(slice)) {
+            val body = match.groupValues[1]
+            val id = extractString(body, "id") ?: continue
+            val name = extractString(body, "name") ?: id
+            val version = extractString(body, "version") ?: continue
+            val summary = extractString(body, "summary") ?: ""
+            val primaryCategory = extractString(body, "primaryCategory")
+                ?: extractString(body, "category")
+                ?: "apps"
+            val tags = extractStringArray(body, "tags")
+            val architectures = extractStringArray(body, "architectures")
+                .ifEmpty { listOf("arm64", "x86_64") }
+            val license = extractString(body, "license") ?: "Unknown"
+            val description = extractString(body, "description") ?: summary
+            val apkTargetPath = extractString(body, "apkTargetPath") ?: ""
+            val sha256 = extractString(body, "sha256") ?: ""
+            val sizeBytes = extractLong(body, "sizeBytes") ?: 0L
+            results += PackageSummary(
+                id = id,
+                name = name,
+                version = version,
+                summary = summary,
+                primaryCategory = primaryCategory,
+                tags = tags,
+                repositoryId = repositoryId,
+                architectures = architectures,
+                license = license,
+                description = description,
+                apkTargetPath = apkTargetPath,
+                sha256 = sha256,
+                sizeBytes = sizeBytes,
+            )
+        }
+        return results
+    }
+
+    private fun extractString(body: String, key: String): String? {
+        val regex = Regex("\"$key\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+        return regex.find(body)?.groupValues?.get(1)?.let(::unescape)
+    }
+
+    private fun extractLong(body: String, key: String): Long? {
+        val regex = Regex("\"$key\"\\s*:\\s*(\\d+)")
+        return regex.find(body)?.groupValues?.get(1)?.toLongOrNull()
+    }
+
+    private fun extractStringArray(body: String, key: String): List<String> {
+        val regex = Regex("\"$key\"\\s*:\\s*\\[([^\\]]*)\\]")
+        val inner = regex.find(body)?.groupValues?.get(1) ?: return emptyList()
+        return Regex("\"((?:\\\\.|[^\"\\\\])*)\"")
+            .findAll(inner)
+            .map { unescape(it.groupValues[1]) }
+            .toList()
+    }
+
+    private fun unescape(input: String): String = buildString(input.length) {
+        var i = 0
+        while (i < input.length) {
+            val c = input[i]
+            if (c == '\\' && i + 1 < input.length) {
+                when (val next = input[i + 1]) {
+                    '"' -> append('"')
+                    '\\' -> append('\\')
+                    'n' -> append('\n')
+                    'r' -> append('\r')
+                    't' -> append('\t')
+                    else -> append(next)
+                }
+                i += 2
+            } else {
+                append(c)
+                i++
+            }
+        }
+    }
 }

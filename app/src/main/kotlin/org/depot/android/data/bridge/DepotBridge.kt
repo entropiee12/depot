@@ -100,6 +100,46 @@ object DepotBridge : BridgeClient {
             unavailableJson()
         }
 
+    override fun fetchRepoIndexJson(
+        repoId: String,
+        metadataBaseUrl: String,
+        targetsBaseUrl: String,
+        trustedRootJson: String,
+        indexTargetPath: String,
+    ): String =
+        if (isNativeLoaded) {
+            nativeFetchRepoIndexJson(
+                repoId,
+                metadataBaseUrl,
+                targetsBaseUrl,
+                trustedRootJson,
+                indexTargetPath,
+            )
+        } else {
+            unavailableJson()
+        }
+
+    override fun fetchTargetToFile(
+        repoId: String,
+        metadataBaseUrl: String,
+        targetsBaseUrl: String,
+        trustedRootJson: String,
+        targetPath: String,
+        destPath: String,
+    ): String =
+        if (isNativeLoaded) {
+            nativeFetchTargetToFile(
+                repoId,
+                metadataBaseUrl,
+                targetsBaseUrl,
+                trustedRootJson,
+                targetPath,
+                destPath,
+            )
+        } else {
+            unavailableJson()
+        }
+
     override fun planInstall(packageId: String, version: String): String =
         if (isNativeLoaded) {
             nativePlanInstall(packageId, version)
@@ -137,6 +177,21 @@ object DepotBridge : BridgeClient {
         metadataBaseUrl: String,
         targetsBaseUrl: String,
         trustedRootJson: String,
+    ): String
+    private external fun nativeFetchRepoIndexJson(
+        repoId: String,
+        metadataBaseUrl: String,
+        targetsBaseUrl: String,
+        trustedRootJson: String,
+        indexTargetPath: String,
+    ): String
+    private external fun nativeFetchTargetToFile(
+        repoId: String,
+        metadataBaseUrl: String,
+        targetsBaseUrl: String,
+        trustedRootJson: String,
+        targetPath: String,
+        destPath: String,
     ): String
     private external fun nativePlanInstall(packageId: String, version: String): String
     private external fun nativePlanRemove(packageId: String): String

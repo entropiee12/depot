@@ -2,11 +2,15 @@
 
 package org.depot.android
 
+import android.content.pm.PackageInstaller
 import java.io.File
 import org.depot.android.data.bridge.BridgeClient
 import org.depot.android.data.model.BridgeStatus
+import org.depot.android.data.model.InstallFlowState
+import org.depot.android.data.model.InstallResult
 import org.depot.android.data.model.PackageSummary
 import org.depot.android.data.model.PendingConfirmation
+import org.depot.android.data.model.RepoIndexParser
 import org.depot.android.data.model.RepositorySource
 import org.depot.android.data.model.TransactionState
 import org.depot.android.data.store.SourceStore
@@ -68,6 +72,29 @@ class DepotViewModelTest {
             trustedRootJson: String,
         ): String {
             lastCall = "sync:$repoId:$metadataBaseUrl:$targetsBaseUrl"
+            return nextResponse
+        }
+
+        override fun fetchRepoIndexJson(
+            repoId: String,
+            metadataBaseUrl: String,
+            targetsBaseUrl: String,
+            trustedRootJson: String,
+            indexTargetPath: String,
+        ): String {
+            lastCall = "sync:$repoId:$metadataBaseUrl:$targetsBaseUrl"
+            return nextResponse
+        }
+
+        override fun fetchTargetToFile(
+            repoId: String,
+            metadataBaseUrl: String,
+            targetsBaseUrl: String,
+            trustedRootJson: String,
+            targetPath: String,
+            destPath: String,
+        ): String {
+            lastCall = "fetch:$repoId:$targetPath:$destPath"
             return nextResponse
         }
 
@@ -160,5 +187,69 @@ class DepotViewModelTest {
 
         vm.verifyDatabaseIntegrity()
         assertEquals("integrity", bridge.lastCall)
+    }
+
+    @Test
+    fun indexParsingInvalidMetadataUnavailableRepoAndCancelRecovery() {
+        val sampleIndex = """
+            {
+              "ok": true,
+              "data": {
+                "packages": [
+                  {
+                    "id": "org.depot.sample",
+                    "name": "Sample App",
+                    "version": "1.0.0",
+                    "summary": "Disposable E2E sample",
+                    "primaryCategory": "utilities",
+                    "tags": ["demo", "sample"],
+                    "architectures": ["arm64", "x86_64"],
+                    "apkTargetPath": "apks/org.depot.sample-1.0.0.apk",
+                    "sha256": "abc123",
+                    "sizeBytes": 12345
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = RepoIndexParser.parsePackages(sampleIndex, "test-repo")
+        assertEquals(1, parsed.size)
+        assertEquals("org.depot.sample", parsed[0].id)
+        assertEquals("utilities", parsed[0].primaryCategory)
+        assertEquals(listOf("demo", "sample"), parsed[0].tags)
+        assertEquals("apks/org.depot.sample-1.0.0.apk", parsed[0].apkTargetPath)
+
+        val bridge = FakeBridgeClient(
+            nextResponse = "{\"ok\":false,\"error\":\"invalid TUF signature\"}",
+        )
+        val vm = DepotViewModel(bridgeClient = bridge)
+        val source = RepositorySource("test-repo", "Test", "file:///repo", 10, true, "{}")
+
+        // Tampered/invalid metadata fails closed
+        vm.fetchRepoIndex(source)
+        assertTrue(vm.uiState.value.transactionState is TransactionState.Error)
+        assertTrue(vm.uiState.value.catalog.isEmpty())
+
+        // Unavailable repo fails cleanly
+        bridge.nextResponse = "{\"ok\":false,\"error\":\"connection refused\"}"
+        vm.fetchRepoIndex(source)
+        assertTrue(vm.uiState.value.transactionState is TransactionState.Error)
+
+        // Recovery on valid repo
+        bridge.nextResponse = sampleIndex
+        vm.fetchRepoIndex(source)
+        assertEquals(1, vm.uiState.value.catalog.size)
+        assertTrue(vm.uiState.value.transactionState is TransactionState.Completed)
+
+        // Cancelled install recovers cleanly to retryable Cancelled state
+        vm.onInstallResult(
+            InstallResult.Failure(
+                sessionId = 7,
+                status = PackageInstaller.STATUS_FAILURE_ABORTED,
+                message = "User cancelled",
+            ),
+        )
+        assertTrue(vm.uiState.value.installFlowState is InstallFlowState.Cancelled)
+        assertFalse(vm.uiState.value.transactionState is TransactionState.InProgress)
     }
 }

@@ -39,8 +39,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -51,6 +54,7 @@ import androidx.navigation.compose.rememberNavController
 import org.depot.android.R
 import org.depot.android.android.apk.ApkDiscovery
 import org.depot.android.android.apk.ApkInstaller
+import org.depot.android.android.apk.InstallResultReceiver
 import org.depot.android.data.model.PackageSummary
 import org.depot.android.data.model.PendingConfirmation
 import org.depot.android.data.model.TransactionState
@@ -80,8 +84,24 @@ fun DepotApp(
     apkInstaller: ApkInstaller,
     sourceStore: SourceStore? = null,
 ) {
-    val viewModel = remember(apkDiscovery, sourceStore) {
-        DepotViewModel(apkDiscovery = apkDiscovery, sourceStore = sourceStore)
+    val context = LocalContext.current
+    val verifiedApkDir = remember(context) {
+        File(context.cacheDir, "verified-apks").apply { mkdirs() }
+    }
+    val viewModel = remember(apkDiscovery, sourceStore, apkInstaller, verifiedApkDir) {
+        DepotViewModel(
+            apkDiscovery = apkDiscovery,
+            sourceStore = sourceStore,
+            verifiedApkDir = verifiedApkDir,
+            apkInstallCallback = { pkg, localFile ->
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    localFile,
+                )
+                apkInstaller.installFromUri(uri, pkg.name)
+            },
+        )
     }
     val uiState by viewModel.uiState.collectAsState()
     val navController = rememberNavController()
@@ -89,6 +109,12 @@ fun DepotApp(
 
     LaunchedEffect(Unit) {
         viewModel.refreshInstalled()
+    }
+
+    LaunchedEffect(viewModel) {
+        InstallResultReceiver.results.collect { result ->
+            viewModel.onInstallResult(result)
+        }
     }
 
     LaunchedEffect(uiState.statusMessage) {

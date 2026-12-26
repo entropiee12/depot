@@ -21,6 +21,21 @@ interface BridgeClient {
         targetsBaseUrl: String,
         trustedRootJson: String,
     ): String
+    fun fetchRepoIndexJson(
+        repoId: String,
+        metadataBaseUrl: String,
+        targetsBaseUrl: String,
+        trustedRootJson: String,
+        indexTargetPath: String = "index.json",
+    ): String
+    fun fetchTargetToFile(
+        repoId: String,
+        metadataBaseUrl: String,
+        targetsBaseUrl: String,
+        trustedRootJson: String,
+        targetPath: String,
+        destPath: String,
+    ): String
     fun planInstall(packageId: String, version: String): String
     fun planRemove(packageId: String): String
 }
