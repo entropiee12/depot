@@ -149,7 +149,8 @@ cat > "${SIGNER_DIR}/src/main.rs" <<'RUST'
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use depot_sdk::tuf::{generate_signing_key, sign_repository, SignRepoOptions};
+use depot_sdk::tuf::{sign_repository, SignRepoOptions, SigningKeyFile};
+use depot_sdk::RepoIndex;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -157,7 +158,7 @@ fn main() {
     let targets_dir = repo_dir.join("targets");
     let metadata_dir = repo_dir.join("metadata");
 
-    let key = generate_signing_key();
+    let key = SigningKeyFile::generate();
     let mut extra_targets = BTreeMap::new();
     extra_targets.insert(
         "index.json".to_owned(),
@@ -168,13 +169,15 @@ fn main() {
         fs::read(targets_dir.join("apks/org.depot.sample-1.0.0.apk")).expect("read sample apk"),
     );
 
-    let mut opts = SignRepoOptions::with_expiry_days(1, 30);
+    let mut opts = SignRepoOptions::with_expiry_days(&metadata_dir, 1, 30);
     opts.extra_targets = extra_targets;
 
-    let empty_dpk_dir = repo_dir.join("empty-dpks");
-    fs::create_dir_all(&empty_dpk_dir).expect("create empty-dpks");
-    sign_repository(&empty_dpk_dir, &metadata_dir, &key, &opts).expect("sign repository");
-    fs::remove_dir_all(&empty_dpk_dir).expect("cleanup empty-dpks");
+    let index = RepoIndex {
+        schema: 1,
+        repo_name: Some("Depot E2E Test Repo".to_owned()),
+        packages: Vec::new(),
+    };
+    sign_repository(&index, &key, &opts).expect("sign repository");
 }
 RUST
 
