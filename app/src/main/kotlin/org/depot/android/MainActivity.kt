@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
                 DepotApp(
                     apkDiscovery = app.apkDiscovery,
                     apkInstaller = app.apkInstaller,
+                    sourceStore = app.sourceStore,
                 )
             }
         }

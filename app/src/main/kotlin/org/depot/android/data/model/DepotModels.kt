@@ -79,6 +79,7 @@ data class RepositorySource(
     val url: String,
     val priority: Int,
     val enabled: Boolean = true,
+    val trustedRootPem: String = "",
 ) {
     companion object {
         /**
@@ -89,6 +90,62 @@ data class RepositorySource(
             sources
                 .filter { it.enabled }
                 .sortedWith(compareBy<RepositorySource> { it.priority }.thenBy { it.id })
+    }
+}
+
+/**
+ * Parsed envelope returned by `rust/depot-jni` (`{"ok":true,"data":...}` or
+ * `{"ok":false,"error":"..."}`). Prevents surfacing failures as success.
+ */
+data class BridgeResponse(
+    val ok: Boolean,
+    val raw: String,
+    val error: String? = null,
+) {
+    companion object {
+        private val okTrueRegex = Regex("\"ok\"\\s*:\\s*true")
+        private val okFalseRegex = Regex("\"ok\"\\s*:\\s*false")
+        private val errorRegex = Regex("\"error\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+
+        fun parse(json: String): BridgeResponse {
+            val trimmed = json.trim()
+            return when {
+                okTrueRegex.containsMatchIn(trimmed) -> BridgeResponse(ok = true, raw = trimmed)
+                okFalseRegex.containsMatchIn(trimmed) -> {
+                    val match = errorRegex.find(trimmed)
+                    val message = match?.groupValues?.get(1)?.let(::unescapeJsonString)
+                        ?: trimmed.ifBlank { "Native bridge returned an error." }
+                    BridgeResponse(ok = false, raw = trimmed, error = message)
+                }
+                else -> BridgeResponse(
+                    ok = false,
+                    raw = trimmed,
+                    error = trimmed.ifBlank { "Malformed bridge response." },
+                )
+            }
+        }
+
+        private fun unescapeJsonString(input: String): String =
+            buildString(input.length) {
+                var i = 0
+                while (i < input.length) {
+                    val c = input[i]
+                    if (c == '\\' && i + 1 < input.length) {
+                        when (val next = input[i + 1]) {
+                            '"' -> append('"')
+                            '\\' -> append('\\')
+                            'n' -> append('\n')
+                            'r' -> append('\r')
+                            't' -> append('\t')
+                            else -> append(next)
+                        }
+                        i += 2
+                    } else {
+                        append(c)
+                        i++
+                    }
+                }
+            }
     }
 }
 

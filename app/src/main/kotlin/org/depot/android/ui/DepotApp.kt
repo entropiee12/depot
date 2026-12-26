@@ -54,6 +54,7 @@ import org.depot.android.android.apk.ApkInstaller
 import org.depot.android.data.model.PackageSummary
 import org.depot.android.data.model.PendingConfirmation
 import org.depot.android.data.model.TransactionState
+import org.depot.android.data.store.SourceStore
 import org.depot.android.ui.screens.BrowseScreen
 import org.depot.android.ui.screens.InstalledScreen
 import org.depot.android.ui.screens.SettingsScreen
@@ -77,8 +78,11 @@ private enum class DepotDestination(
 fun DepotApp(
     apkDiscovery: ApkDiscovery,
     apkInstaller: ApkInstaller,
+    sourceStore: SourceStore? = null,
 ) {
-    val viewModel = remember(apkDiscovery) { DepotViewModel(apkDiscovery) }
+    val viewModel = remember(apkDiscovery, sourceStore) {
+        DepotViewModel(apkDiscovery = apkDiscovery, sourceStore = sourceStore)
+    }
     val uiState by viewModel.uiState.collectAsState()
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -185,6 +189,7 @@ fun DepotApp(
                                 onAddSource = { name, url, priority ->
                                     viewModel.addSource(name, url, priority)
                                 },
+                                onSyncSource = { viewModel.syncSource(it) },
                                 onToggleEnabled = { viewModel.toggleSourceEnabled(it) },
                                 onMovePriority = { id, delta ->
                                     viewModel.adjustSourcePriority(id, delta)

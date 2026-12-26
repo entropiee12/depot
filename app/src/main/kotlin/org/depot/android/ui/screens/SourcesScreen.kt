@@ -32,6 +32,7 @@ import org.depot.android.data.model.RepositorySource
 fun SourcesScreen(
     sources: List<RepositorySource>,
     onAddSource: (name: String, url: String, priority: Int) -> Unit,
+    onSyncSource: (RepositorySource) -> Unit,
     onToggleEnabled: (String) -> Unit,
     onMovePriority: (id: String, delta: Int) -> Unit,
     onRemoveSource: (RepositorySource) -> Unit,
@@ -130,6 +131,9 @@ fun SourcesScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                TextButton(onClick = { onSyncSource(source) }) {
+                                    Text("Sync")
+                                }
                                 TextButton(onClick = { onMovePriority(source.id, -10) }) {
                                     Text("Higher")
                                 }
