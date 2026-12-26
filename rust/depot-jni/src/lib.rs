@@ -767,6 +767,7 @@ pub fn plan_upgrade_all_json(
                 abi_name: None,
                 abi_version: None,
                 installed_at: now,
+                files: Vec::new(),
             })
             .collect();
 
