@@ -66,6 +66,9 @@ data class PackageSummary(
     val apkTargetPath: String = "",
     val sha256: String = "",
     val sizeBytes: Long = 0L,
+    val changelog: String = "",
+    val icon: String = "",
+    val screenshots: List<String> = emptyList(),
 )
 
 data class UpdateItem(
@@ -173,6 +176,7 @@ sealed interface PendingConfirmation {
     data class UpdateAll(val items: List<UpdateItem>) : PendingConfirmation
     data class Remove(val entry: InstalledEntry) : PendingConfirmation
     data class RemoveSource(val source: RepositorySource) : PendingConfirmation
+    data object ClearCache : PendingConfirmation
 }
 
 sealed interface InstallResult {
@@ -226,6 +230,9 @@ object RepoIndexParser {
             val apkTargetPath = obj.optString("apkTargetPath", "")
             val sha256 = obj.optString("sha256", "")
             val sizeBytes = obj.optLong("sizeBytes", 0L)
+            val changelog = obj.optString("changelog", "")
+            val icon = obj.optString("icon", "")
+            val screenshots = readStringArray(obj.optJSONArray("screenshots"))
 
             results += PackageSummary(
                 id = id,
@@ -241,6 +248,9 @@ object RepoIndexParser {
                 apkTargetPath = apkTargetPath,
                 sha256 = sha256,
                 sizeBytes = sizeBytes,
+                changelog = changelog,
+                icon = icon,
+                screenshots = screenshots,
             )
         }
         return results
