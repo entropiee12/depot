@@ -14,7 +14,7 @@ import org.depot.android.data.model.BridgeStatus
  * When the native library is not packaged (for example in JVM unit tests),
  * calls degrade cleanly and report [BridgeStatus.nativeLoaded] = false.
  */
-object DepotBridge {
+object DepotBridge : BridgeClient {
     private val loadError: Throwable? = try {
         System.loadLibrary("depot_jni")
         null
@@ -33,7 +33,7 @@ object DepotBridge {
     fun primarySupportedAbi(): String =
         supportedDeviceAbis().firstOrNull() ?: AbiMapping.ARM64.androidAbi
 
-    fun status(): BridgeStatus {
+    override fun status(): BridgeStatus {
         if (!isNativeLoaded) {
             return BridgeStatus(
                 nativeLoaded = false,
@@ -67,19 +67,19 @@ object DepotBridge {
     fun getPackageJson(packageId: String): String =
         if (isNativeLoaded) nativeGetPackageJson(packageId) else unavailableJson()
 
-    fun holdPackage(packageId: String, reason: String = ""): String =
+    override fun holdPackage(packageId: String, reason: String): String =
         if (isNativeLoaded) nativeHoldPackage(packageId, reason) else unavailableJson()
 
-    fun unholdPackage(packageId: String): String =
+    override fun unholdPackage(packageId: String): String =
         if (isNativeLoaded) nativeUnholdPackage(packageId) else unavailableJson()
 
-    fun setConfigPref(packageId: String, relPath: String, policy: String): String =
+    override fun setConfigPref(packageId: String, relPath: String, policy: String): String =
         if (isNativeLoaded) nativeSetConfigPref(packageId, relPath, policy) else unavailableJson()
 
-    fun recoverJson(): String =
+    override fun recoverJson(): String =
         if (isNativeLoaded) nativeRecoverJson() else unavailableJson()
 
-    fun integrityCheck(): String =
+    override fun integrityCheck(): String =
         if (isNativeLoaded) nativeIntegrityCheck() else unavailableJson()
 
     fun requestCancel(): String =
@@ -88,7 +88,7 @@ object DepotBridge {
     fun resetCancel(): String =
         if (isNativeLoaded) nativeResetCancel() else unavailableJson()
 
-    fun syncRepoJson(
+    override fun syncRepoJson(
         repoId: String,
         metadataBaseUrl: String,
         targetsBaseUrl: String,
@@ -100,14 +100,14 @@ object DepotBridge {
             unavailableJson()
         }
 
-    fun planInstall(packageId: String, version: String): String =
+    override fun planInstall(packageId: String, version: String): String =
         if (isNativeLoaded) {
             nativePlanInstall(packageId, version)
         } else {
             "{\"ok\":false,\"error\":\"native bridge unavailable (planned $packageId@$version)\"}"
         }
 
-    fun planRemove(packageId: String): String =
+    override fun planRemove(packageId: String): String =
         if (isNativeLoaded) {
             nativePlanRemove(packageId)
         } else {

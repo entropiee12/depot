@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package org.depot.android
+
+import java.io.File
+import org.depot.android.data.bridge.BridgeClient
+import org.depot.android.data.model.BridgeStatus
+import org.depot.android.data.model.PackageSummary
+import org.depot.android.data.model.PendingConfirmation
+import org.depot.android.data.model.RepositorySource
+import org.depot.android.data.model.TransactionState
+import org.depot.android.data.store.SourceStore
+import org.depot.android.viewmodel.DepotViewModel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class DepotViewModelTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private class FakeBridgeClient(
+        var nextResponse: String = "{\"ok\":true,\"data\":{}}",
+    ) : BridgeClient {
+        var lastCall: String = ""
+
+        override fun status(): BridgeStatus = BridgeStatus(
+            nativeLoaded = true,
+            engineVersion = "0.1.0",
+            distributionMode = "depot.apk",
+            supportedAbis = listOf("arm64-v8a", "x86_64"),
+            detail = "fake",
+        )
+
+        override fun holdPackage(packageId: String, reason: String): String {
+            lastCall = "hold:$packageId:$reason"
+            return nextResponse
+        }
+
+        override fun unholdPackage(packageId: String): String {
+            lastCall = "unhold:$packageId"
+            return nextResponse
+        }
+
+        override fun setConfigPref(packageId: String, relPath: String, policy: String): String {
+            lastCall = "config:$packageId:$relPath:$policy"
+            return nextResponse
+        }
+
+        override fun recoverJson(): String {
+            lastCall = "recover"
+            return nextResponse
+        }
+
+        override fun integrityCheck(): String {
+            lastCall = "integrity"
+            return nextResponse
+        }
+
+        override fun syncRepoJson(
+            repoId: String,
+            metadataBaseUrl: String,
+            targetsBaseUrl: String,
+            trustedRootJson: String,
+        ): String {
+            lastCall = "sync:$repoId:$metadataBaseUrl:$targetsBaseUrl"
+            return nextResponse
+        }
+
+        override fun planInstall(packageId: String, version: String): String {
+            lastCall = "install:$packageId:$version"
+            return nextResponse
+        }
+
+        override fun planRemove(packageId: String): String {
+            lastCall = "remove:$packageId"
+            return nextResponse
+        }
+    }
+
+    @Test
+    fun sourcesPersistAcrossViewModelRecreationAndPriorityChanges() {
+        val store = SourceStore(File(tempFolder.root, "sources.json"))
+        val bridge = FakeBridgeClient()
+        val vm1 = DepotViewModel(sourceStore = store, bridgeClient = bridge)
+
+        vm1.addSource("Official", "https://example.org/official", 100, "root-json")
+        vm1.addSource("Mirror", "https://example.org/mirror", 100)
+        vm1.adjustSourcePriority("mirror", -50)
+        vm1.toggleSourceEnabled("official")
+
+        val vm2 = DepotViewModel(sourceStore = store, bridgeClient = bridge)
+        val ordered = vm2.uiState.value.orderedSources
+        assertEquals(listOf("mirror"), ordered.map { it.id })
+        assertEquals(50, ordered.first().priority)
+        assertEquals(
+            "root-json",
+            vm2.uiState.value.sources.first { it.id == "official" }.trustedRootPem,
+        )
+        assertFalse(vm2.uiState.value.sources.first { it.id == "official" }.enabled)
+    }
+
+    @Test
+    fun bridgeFailureNeverReportsFakeSuccess() {
+        val bridge = FakeBridgeClient(nextResponse = "{\"ok\":false,\"error\":\"repo unreachable\"}")
+        val vm = DepotViewModel(bridgeClient = bridge)
+
+        val pkg = PackageSummary(
+            id = "org.example.app",
+            name = "Example",
+            version = "1.0.0",
+            summary = "Test",
+            primaryCategory = "apps",
+            tags = emptyList(),
+            repositoryId = "official",
+            architectures = listOf("arm64"),
+        )
+        vm.requestConfirmation(PendingConfirmation.Install(pkg))
+        vm.confirmPendingAction()
+
+        val state = vm.uiState.value.transactionState
+        assertTrue(state is TransactionState.Error)
+        assertEquals("repo unreachable", (state as TransactionState.Error).message)
+    }
+
+    @Test
+    fun holdUnholdConfigSyncRecoverAndIntegrityWireThroughBridge() {
+        val bridge = FakeBridgeClient()
+        val vm = DepotViewModel(bridgeClient = bridge)
+
+        vm.holdPackage("org.example.app", "pin")
+        assertEquals("hold:org.example.app:pin", bridge.lastCall)
+        assertTrue("org.example.app" in vm.uiState.value.heldPackageIds)
+
+        bridge.nextResponse = "{\"ok\":false,\"error\":\"db locked\"}"
+        vm.unholdPackage("org.example.app")
+        assertTrue("org.example.app" in vm.uiState.value.heldPackageIds)
+        assertTrue(vm.uiState.value.transactionState is TransactionState.Error)
+
+        bridge.nextResponse = "{\"ok\":true,\"data\":{\"unheld\":true}}"
+        vm.unholdPackage("org.example.app")
+        assertFalse("org.example.app" in vm.uiState.value.heldPackageIds)
+
+        vm.setConfigPref("org.example.app", "etc/app.conf", "preserve")
+        assertEquals("config:org.example.app:etc/app.conf:preserve", bridge.lastCall)
+
+        val source = RepositorySource("official", "Official", "https://example.org/repo/", 100)
+        vm.syncSource(source)
+        assertEquals(
+            "sync:official:https://example.org/repo/metadata:https://example.org/repo/targets",
+            bridge.lastCall,
+        )
+
+        vm.recoverEngine()
+        assertEquals("recover", bridge.lastCall)
+
+        vm.verifyDatabaseIntegrity()
+        assertEquals("integrity", bridge.lastCall)
+    }
+}

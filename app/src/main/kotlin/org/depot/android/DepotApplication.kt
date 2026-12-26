@@ -7,6 +7,7 @@ import java.io.File
 import org.depot.android.android.apk.ApkDiscovery
 import org.depot.android.android.apk.ApkInstaller
 import org.depot.android.data.bridge.DepotBridge
+import org.depot.android.data.store.SourceStore
 
 class DepotApplication : Application() {
     lateinit var apkDiscovery: ApkDiscovery
@@ -15,12 +16,15 @@ class DepotApplication : Application() {
         private set
     lateinit var depotRootDir: File
         private set
+    lateinit var sourceStore: SourceStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
         apkDiscovery = ApkDiscovery(packageManager)
         apkInstaller = ApkInstaller(this)
         depotRootDir = File(filesDir, "depot-root").apply { mkdirs() }
+        sourceStore = SourceStore(File(filesDir, "depot-sources.json"))
         if (DepotBridge.isNativeLoaded) {
             DepotBridge.initEngine(depotRootDir.absolutePath)
         }
