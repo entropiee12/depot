@@ -797,11 +797,18 @@ pub fn plan_upgrade_all_json(
         }
 
         with_engine(|handle| {
+            let held_ids: std::collections::HashSet<String> = handle
+                .list_holds()
+                .map_err(|e| BridgeError::Engine(e.to_string()))?
+                .into_iter()
+                .map(|h| h.package_id)
+                .collect();
             let upgrades = handle
                 .plan_upgrade_all(&installed, &candidates, &[])
                 .map_err(|e| BridgeError::Engine(e.to_string()))?;
             let values: Vec<_> = upgrades
                 .into_iter()
+                .filter(|u| !held_ids.contains(&u.package_id))
                 .map(|u| {
                     serde_json::json!({
                         "package_id": u.package_id,
