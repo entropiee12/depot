@@ -55,6 +55,7 @@ gradle testDebugUnitTest
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — application and ecosystem boundaries
 - [packaging/README.md](packaging/README.md) — `depot.apk` vs `depot.dpk` and ABI constraints
+- [docs/release-candidate.md](docs/release-candidate.md) — manual signed RC build and verification
 - [ROADMAP.md](ROADMAP.md) — current implementation status
 
 ## License
