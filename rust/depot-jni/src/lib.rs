@@ -21,9 +21,11 @@ use std::sync::Mutex;
 #[cfg(feature = "libdepot-engine")]
 use depot_engine::abi::Arch;
 #[cfg(feature = "libdepot-engine")]
-use depot_engine::db::ConfigPolicy;
+use depot_engine::db::{ConfigPolicy, InstalledPackage};
 #[cfg(feature = "libdepot-engine")]
 use depot_engine::ffi::{EngineHandle, LIBDEPOT_ABI_VERSION};
+#[cfg(feature = "libdepot-engine")]
+use depot_engine::resolver::PackageCandidate;
 #[cfg(feature = "libdepot-engine")]
 use depot_engine::trust::{validate_repo_url, VerifiedRepository};
 
@@ -708,6 +710,118 @@ pub fn fetch_target_to_file(
     }
 }
 
+/// Computes available upgrades by delegating directly to
+/// `EngineHandle::plan_upgrade_all` (honoring SQLite holds, host architecture,
+/// ABI constraints, repo priority ordering, and cancellation).
+pub fn plan_upgrade_all_json(
+    installed_json: &str,
+    candidates_json: &str,
+) -> Result<String, BridgeError> {
+    #[cfg(feature = "libdepot-engine")]
+    {
+        #[derive(serde::Deserialize)]
+        struct InstalledInput {
+            id: String,
+            name: Option<String>,
+            version: String,
+            #[serde(default)]
+            primary_category: String,
+            #[serde(default)]
+            tags: Vec<String>,
+            #[serde(default)]
+            repo_id: String,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct CandidateInput {
+            id: String,
+            version: String,
+            #[serde(default)]
+            repo_id: String,
+            #[serde(default)]
+            repo_priority: i32,
+            #[serde(default)]
+            architectures: Vec<String>,
+        }
+
+        check_cancelled()?;
+        let installed_raw: Vec<InstalledInput> = serde_json::from_str(installed_json)
+            .map_err(|e| BridgeError::InvalidInput(format!("invalid installed_json: {e}")))?;
+        let candidates_raw: Vec<CandidateInput> = serde_json::from_str(candidates_json)
+            .map_err(|e| BridgeError::InvalidInput(format!("invalid candidates_json: {e}")))?;
+
+        let now = chrono::Utc::now();
+        let installed: Vec<InstalledPackage> = installed_raw
+            .into_iter()
+            .map(|p| InstalledPackage {
+                name: p.name.unwrap_or_else(|| p.id.clone()),
+                id: p.id,
+                version: p.version,
+                primary_category: if p.primary_category.is_empty() {
+                    "apps".to_owned()
+                } else {
+                    p.primary_category
+                },
+                tags: p.tags,
+                repo_id: p.repo_id,
+                abi_name: None,
+                abi_version: None,
+                installed_at: now,
+            })
+            .collect();
+
+        let mut candidates = Vec::with_capacity(candidates_raw.len());
+        for c in candidates_raw {
+            let version = semver::Version::parse(&c.version).map_err(|e| {
+                BridgeError::InvalidInput(format!("invalid candidate version '{}': {e}", c.version))
+            })?;
+            let mut architectures = Vec::new();
+            for a in c.architectures {
+                if let Ok(parsed) = Arch::parse(&a) {
+                    architectures.push(parsed);
+                }
+            }
+            candidates.push(PackageCandidate {
+                id: c.id,
+                version,
+                repo_id: c.repo_id,
+                repo_priority: c.repo_priority,
+                architectures,
+                abi_requires: Vec::new(),
+                provides: Vec::new(),
+                replaces: Vec::new(),
+                dependencies: Vec::new(),
+                conflicts: Vec::new(),
+            });
+        }
+
+        with_engine(|handle| {
+            let upgrades = handle
+                .plan_upgrade_all(&installed, &candidates, &[])
+                .map_err(|e| BridgeError::Engine(e.to_string()))?;
+            let values: Vec<_> = upgrades
+                .into_iter()
+                .map(|u| {
+                    serde_json::json!({
+                        "package_id": u.package_id,
+                        "from_version": u.from_version.to_string(),
+                        "to_version": u.to_version.to_string(),
+                        "repo_id": u.repo_id,
+                    })
+                })
+                .collect();
+            serde_json::to_string(&values).map_err(|e| BridgeError::Engine(e.to_string()))
+        })
+    }
+    #[cfg(not(feature = "libdepot-engine"))]
+    {
+        let _ = (installed_json, candidates_json);
+        Err(BridgeError::EngineUnavailable(
+            "built without libdepot-engine feature",
+        ))
+    }
+}
+
 /// Validates and produces a structured install plan JSON for `(package_id, version)`.
 pub fn plan_install(package_id: &str, version: &str) -> Result<String, BridgeError> {
     let id = package_id.trim();
@@ -1088,6 +1202,21 @@ pub mod jni_exports {
         })
     }
 
+    /// Computes available upgrades via `EngineHandle::plan_upgrade_all`.
+    #[no_mangle]
+    pub extern "system" fn Java_org_depot_android_data_bridge_DepotBridge_nativePlanUpgradeAllJson(
+        mut env: JNIEnv<'_>,
+        _obj: JObject<'_>,
+        installed_json: JString<'_>,
+        candidates_json: JString<'_>,
+    ) -> jstring {
+        let installed = read_jstring(&mut env, &installed_json);
+        let candidates = read_jstring(&mut env, &candidates_json);
+        guarded_json(&env, || {
+            super::plan_upgrade_all_json(&installed, &candidates)
+        })
+    }
+
     /// Plans an install operation and returns wrapped JSON.
     #[no_mangle]
     pub extern "system" fn Java_org_depot_android_data_bridge_DepotBridge_nativePlanInstall(
@@ -1212,6 +1341,18 @@ mod tests {
         reset_cancel();
         let plan = plan_install("org.example.pkg", "1.0.0").expect("plan_install");
         assert!(plan.contains("\"action\":\"install\""));
+
+        // plan_upgrade_all_json detects 1.0.0 -> 2.0.0 and skips held packages
+        let installed_json = r#"[{"id":"org.depot.sample","name":"Sample","version":"1.0.0"}]"#;
+        let candidates_json = r#"[{"id":"org.depot.sample","version":"2.0.0","repo_id":"v2","repo_priority":10,"architectures":["arm64","x86_64"]}]"#;
+        let upgrades =
+            plan_upgrade_all_json(installed_json, candidates_json).expect("plan_upgrade_all");
+        assert!(upgrades.contains("\"to_version\":\"2.0.0\""), "{upgrades}");
+        hold_package("org.depot.sample", Some("keep 1.0.0")).expect("hold sample");
+        let held_upgrades =
+            plan_upgrade_all_json(installed_json, candidates_json).expect("held upgrade");
+        assert_eq!(held_upgrades, "[]");
+        unhold_package("org.depot.sample").expect("unhold sample");
 
         // Plaintext HTTP downgrade and unsafe target paths rejected
         assert!(matches!(

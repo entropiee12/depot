@@ -15,13 +15,15 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 default = ["libdepot-engine"]
-libdepot-engine = ["dep:depot-engine", "dep:serde", "dep:serde_json", "dep:url"]
+libdepot-engine = ["dep:chrono", "dep:depot-engine", "dep:semver", "dep:serde", "dep:serde_json", "dep:url"]
 # Enable when building Android `.so` artifacts with `cargo-ndk`.
 jni-bindings = ["dep:jni"]
 
 [dependencies]
-depot-engine = { git = "https://github.com/entropiee12/libdepot.git", rev = "59485b2df7997acfbb4482fdf4ce6f32253692dc", optional = true }
+chrono = { version = "0.4", optional = true }
+depot-engine = { git = "https://github.com/entropiee12/libdepot.git", rev = "f7fdde58932c3cfd8718cd2125f15148313dd5d0", optional = true }
 jni = { version = "0.21", optional = true }
+semver = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 url = { version = "2", optional = true }

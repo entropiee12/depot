@@ -89,6 +89,7 @@ class DepotViewModel(
     private val bridgeClient: BridgeClient = DepotBridge,
     private val verifiedApkDir: File? = null,
     private val apkInstallCallback: ((pkg: PackageSummary, localFile: File) -> Int)? = null,
+    private val apkUninstallCallback: ((packageId: String) -> Unit)? = null,
 ) : ViewModel() {
 
     private var activeInstallPackageName: String? = null
@@ -143,16 +144,43 @@ class DepotViewModel(
                 }
             }
             is PendingConfirmation.Update -> {
-                executeBridgeAction("Updating ${pending.item.name}") {
-                    bridgeClient.planInstall(pending.item.id, pending.item.availableVersion)
+                val candidate = _uiState.value.catalog.firstOrNull {
+                    it.id == pending.item.id &&
+                        it.version == pending.item.availableVersion &&
+                        it.repositoryId == pending.item.repositoryId
+                }
+                if (candidate != null && candidate.apkTargetPath.isNotBlank() && verifiedApkDir != null && apkInstallCallback != null) {
+                    downloadAndInstallPackage(candidate)
+                } else {
+                    executeBridgeAction("Updating ${pending.item.name}") {
+                        bridgeClient.planInstall(pending.item.id, pending.item.availableVersion)
+                    }
                 }
             }
             is PendingConfirmation.UpdateAll -> {
                 executeBatchInstall(pending.items)
             }
             is PendingConfirmation.Remove -> {
-                executeBridgeAction("Removing ${pending.entry.name}") {
-                    bridgeClient.planRemove(pending.entry.id)
+                if (apkUninstallCallback != null) {
+                    try {
+                        apkUninstallCallback.invoke(pending.entry.id)
+                        _uiState.update {
+                            it.copy(
+                                transactionState = TransactionState.Completed(
+                                    "Opened Android uninstall confirmation for ${pending.entry.name}",
+                                ),
+                            )
+                        }
+                    } catch (t: Throwable) {
+                        val msg = t.message ?: "Unable to launch uninstall prompt"
+                        _uiState.update {
+                            it.copy(transactionState = TransactionState.Error(msg), statusMessage = msg)
+                        }
+                    }
+                } else {
+                    executeBridgeAction("Removing ${pending.entry.name}") {
+                        bridgeClient.planRemove(pending.entry.id)
+                    }
                 }
             }
             is PendingConfirmation.RemoveSource -> {
@@ -440,6 +468,103 @@ class DepotViewModel(
 
     fun syncSource(source: RepositorySource) {
         fetchRepoIndex(source)
+    }
+
+    /**
+     * Syncs all enabled persisted repositories without crashing on individual
+     * network/metadata failures, then refreshes available upgrades via
+     * `EngineHandle::plan_upgrade_all`.
+     */
+    fun syncAllEnabledSources() {
+        val enabled = _uiState.value.orderedSources
+        if (enabled.isEmpty()) return
+        for (source in enabled) {
+            fetchRepoIndex(source)
+        }
+        computeUpgrades()
+    }
+
+    /**
+     * Queries `EngineHandle::plan_upgrade_all` via [BridgeClient.planUpgradeAllJson]
+     * using current visible installed apps and catalog candidates.
+     */
+    fun computeUpgrades() {
+        val state = _uiState.value
+        if (state.installed.isEmpty() || state.catalog.isEmpty()) {
+            _uiState.update { it.copy(updates = emptyList()) }
+            return
+        }
+        val sourcePriorities = state.sources.associate { it.id to it.priority }
+        val installedArray = org.json.JSONArray()
+        for (entry in state.installed) {
+            installedArray.put(
+                org.json.JSONObject()
+                    .put("id", entry.id)
+                    .put("name", entry.name)
+                    .put("version", entry.versionName)
+                    .put("primary_category", entry.category),
+            )
+        }
+        val candidatesArray = org.json.JSONArray()
+        for (pkg in state.catalog) {
+            val archArray = org.json.JSONArray()
+            pkg.architectures.forEach { archArray.put(it) }
+            candidatesArray.put(
+                org.json.JSONObject()
+                    .put("id", pkg.id)
+                    .put("version", pkg.version)
+                    .put("repo_id", pkg.repositoryId)
+                    .put("repo_priority", sourcePriorities[pkg.repositoryId] ?: 100)
+                    .put("architectures", archArray),
+            )
+        }
+
+        val response = runCatching {
+            BridgeResponse.parse(
+                bridgeClient.planUpgradeAllJson(
+                    installedArray.toString(),
+                    candidatesArray.toString(),
+                ),
+            )
+        }.getOrElse {
+            BridgeResponse(ok = false, raw = "", error = it.message ?: "Upgrade check failed")
+        }
+
+        if (!response.ok) {
+            val msg = response.error ?: "Upgrade check failed"
+            _uiState.update {
+                it.copy(transactionState = TransactionState.Error(msg), statusMessage = msg)
+            }
+            return
+        }
+
+        val parsedUpdates = runCatching {
+            val envelope = org.json.JSONObject(response.raw)
+            val data = envelope.optJSONArray("data") ?: org.json.JSONArray()
+            buildList(data.length()) {
+                for (i in 0 until data.length()) {
+                    val obj = data.optJSONObject(i) ?: continue
+                    val id = obj.optString("package_id")
+                    val fromVer = obj.optString("from_version")
+                    val toVer = obj.optString("to_version")
+                    val repoId = obj.optString("repo_id")
+                    val displayName = state.catalog.firstOrNull { it.id == id }?.name ?: id
+                    if (id.isNotBlank() && toVer.isNotBlank()) {
+                        add(
+                            UpdateItem(
+                                id = id,
+                                name = displayName,
+                                currentVersion = fromVer,
+                                availableVersion = toVer,
+                                repositoryId = repoId,
+                            ),
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+
+        _uiState.update { it.copy(updates = parsedUpdates) }
     }
 
     fun recoverEngine() {

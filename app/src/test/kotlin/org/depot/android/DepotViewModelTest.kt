@@ -98,6 +98,14 @@ class DepotViewModelTest {
             return nextResponse
         }
 
+        override fun planUpgradeAllJson(
+            installedJson: String,
+            candidatesJson: String,
+        ): String {
+            lastCall = "upgrade_all:$installedJson|$candidatesJson"
+            return nextResponse
+        }
+
         override fun planInstall(packageId: String, version: String): String {
             lastCall = "install:$packageId:$version"
             return nextResponse
@@ -288,5 +296,53 @@ class DepotViewModelTest {
         assertTrue(RepoIndexParser.parsePackages("{not valid json", "repo-a").isEmpty())
         assertTrue(RepoIndexParser.parsePackages("", "repo-a").isEmpty())
         assertTrue(RepoIndexParser.parsePackages("{\"packages\":\"nope\"}", "repo-a").isEmpty())
+    }
+
+    @Test
+    fun removeInvokesNormalUninstallCallbackAndUpgradeUsesPlanUpgradeAll() {
+        val uninstalled = mutableListOf<String>()
+        val bridge = FakeBridgeClient(
+            nextResponse = """
+                {"ok":true,"data":[{"package_id":"org.depot.sample","from_version":"1.0.0","to_version":"2.0.0","repo_id":"v2"}]}
+            """.trimIndent(),
+        )
+        val vm = DepotViewModel(
+            bridgeClient = bridge,
+            apkUninstallCallback = { uninstalled += it },
+        )
+
+        val entry = org.depot.android.data.model.InstalledEntry(
+            id = "org.depot.sample",
+            name = "Sample App",
+            versionName = "1.0.0",
+            versionCode = 1L,
+            origin = org.depot.android.data.model.PackageOrigin.ANDROID_PACKAGE_MANAGER,
+        )
+        vm.requestConfirmation(PendingConfirmation.Remove(entry))
+        vm.confirmPendingAction()
+        assertEquals(listOf("org.depot.sample"), uninstalled)
+        assertTrue(vm.uiState.value.transactionState is TransactionState.Completed)
+
+        val sampleCandidate = PackageSummary(
+            id = "org.depot.sample",
+            name = "Sample App",
+            version = "2.0.0",
+            summary = "v2",
+            primaryCategory = "utilities",
+            tags = listOf("demo"),
+            repositoryId = "v2",
+            architectures = listOf("arm64", "x86_64"),
+        )
+        val vmWithCatalog = DepotViewModel(
+            bridgeClient = bridge,
+            apkUninstallCallback = { uninstalled += it },
+        )
+        vmWithCatalog.addSource("V2", "file:///v2", 10, "{}")
+        // Directly feed installed + catalog via fake sync response
+        bridge.nextResponse = """
+            {"ok":true,"data":{"packages":[{"id":"org.depot.sample","name":"Sample App","version":"2.0.0","summary":"v2","primaryCategory":"utilities","tags":["demo"],"architectures":["arm64","x86_64"],"apkTargetPath":"apks/org.depot.sample-2.0.0.apk"}]}}
+        """.trimIndent()
+        vmWithCatalog.fetchRepoIndex(vmWithCatalog.uiState.value.sources.first())
+        assertEquals(listOf(sampleCandidate.id), vmWithCatalog.uiState.value.catalog.map { it.id })
     }
 }

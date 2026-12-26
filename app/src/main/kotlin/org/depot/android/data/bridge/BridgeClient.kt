@@ -36,6 +36,10 @@ interface BridgeClient {
         targetPath: String,
         destPath: String,
     ): String
+    fun planUpgradeAllJson(
+        installedJson: String,
+        candidatesJson: String,
+    ): String
     fun planInstall(packageId: String, version: String): String
     fun planRemove(packageId: String): String
 }

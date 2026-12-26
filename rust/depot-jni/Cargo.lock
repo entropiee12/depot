@@ -221,7 +221,7 @@ dependencies = [
 [[package]]
 name = "depot-core"
 version = "0.1.0"
-source = "git+https://github.com/entropiee12/libdepot.git?rev=59485b2df7997acfbb4482fdf4ce6f32253692dc#59485b2df7997acfbb4482fdf4ce6f32253692dc"
+source = "git+https://github.com/entropiee12/libdepot.git?rev=f7fdde58932c3cfd8718cd2125f15148313dd5d0#f7fdde58932c3cfd8718cd2125f15148313dd5d0"
 dependencies = [
  "depot-format",
 ]
@@ -229,7 +229,7 @@ dependencies = [
 [[package]]
 name = "depot-engine"
 version = "0.1.0"
-source = "git+https://github.com/entropiee12/libdepot.git?rev=59485b2df7997acfbb4482fdf4ce6f32253692dc#59485b2df7997acfbb4482fdf4ce6f32253692dc"
+source = "git+https://github.com/entropiee12/libdepot.git?rev=f7fdde58932c3cfd8718cd2125f15148313dd5d0#f7fdde58932c3cfd8718cd2125f15148313dd5d0"
 dependencies = [
  "chrono",
  "depot-core",
@@ -265,8 +265,10 @@ dependencies = [
 name = "depot-jni"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "chrono",
  "depot-engine",
  "jni 0.21.1",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",

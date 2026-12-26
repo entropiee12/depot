@@ -2,6 +2,8 @@
 
 package org.depot.android.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -101,6 +103,11 @@ fun DepotApp(
                 )
                 apkInstaller.installFromUri(uri, pkg.name)
             },
+            apkUninstallCallback = { packageId ->
+                val deleteIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageId"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(deleteIntent)
+            },
         )
     }
     val uiState by viewModel.uiState.collectAsState()
@@ -109,6 +116,7 @@ fun DepotApp(
 
     LaunchedEffect(Unit) {
         viewModel.refreshInstalled()
+        viewModel.syncAllEnabledSources()
     }
 
     LaunchedEffect(viewModel) {
