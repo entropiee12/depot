@@ -77,17 +77,31 @@ class DepotInstrumentedTest {
         capture("01-installed.png")
 
         composeRule.onNodeWithText("Browse").performClick()
-        composeRule.onNodeWithText("Search packages or tags").assertIsDisplayed()
+        composeRule.onNodeWithText("Search name, ID, author, or tags").assertIsDisplayed()
         capture("02-browse.png")
 
         composeRule.onNodeWithText("Updates").performClick()
+        composeRule.onNodeWithText("Everything is up to date.").assertIsDisplayed()
         capture("03-updates.png")
 
         composeRule.onNodeWithText("Sources").performClick()
         capture("04-sources.png")
 
+        composeRule.onNodeWithText("Add").performClick()
+        composeRule.onNodeWithText("Add repository").assertIsDisplayed()
+        capture("06-add-repo-dialog.png")
+        composeRule.onNodeWithText("Cancel").performClick()
+
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Standard unrooted mode").assertIsDisplayed()
+        composeRule.onNodeWithText("Appearance").assertIsDisplayed()
         capture("05-settings.png")
+
+        composeRule.onNodeWithText("Dark").performClick()
+        composeRule.onNodeWithText("Installed").performClick()
+        capture("07-dark-installed.png")
+
+        // Restore System theme
+        composeRule.onNodeWithText("Settings").performClick()
+        composeRule.onNodeWithText("System").performClick()
     }
 }

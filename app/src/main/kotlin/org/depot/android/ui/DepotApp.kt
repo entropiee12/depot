@@ -45,7 +45,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import java.io.File
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -53,20 +52,24 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import java.io.File
 import org.depot.android.R
 import org.depot.android.android.apk.ApkDiscovery
 import org.depot.android.android.apk.ApkInstaller
 import org.depot.android.android.apk.InstallResultReceiver
-import org.depot.android.data.model.PackageSummary
 import org.depot.android.data.model.PendingConfirmation
 import org.depot.android.data.model.TransactionState
+import org.depot.android.data.store.SettingsStore
 import org.depot.android.data.store.SourceStore
 import org.depot.android.data.worker.UpdateCheckWorker
 import org.depot.android.ui.screens.BrowseScreen
 import org.depot.android.ui.screens.InstalledScreen
+import org.depot.android.ui.screens.PackageDetailSheet
 import org.depot.android.ui.screens.SettingsScreen
 import org.depot.android.ui.screens.SourcesScreen
 import org.depot.android.ui.screens.UpdatesScreen
+import org.depot.android.ui.theme.DepotTheme
+import org.depot.android.ui.theme.resolveDarkTheme
 import org.depot.android.viewmodel.DepotViewModel
 
 private enum class DepotDestination(
@@ -86,15 +89,17 @@ fun DepotApp(
     apkDiscovery: ApkDiscovery,
     apkInstaller: ApkInstaller,
     sourceStore: SourceStore? = null,
+    settingsStore: SettingsStore? = null,
 ) {
     val context = LocalContext.current
     val verifiedApkDir = remember(context) {
         File(context.cacheDir, "verified-apks").apply { mkdirs() }
     }
-    val viewModel = remember(apkDiscovery, sourceStore, apkInstaller, verifiedApkDir) {
+    val viewModel = remember(apkDiscovery, sourceStore, settingsStore, apkInstaller, verifiedApkDir) {
         DepotViewModel(
             apkDiscovery = apkDiscovery,
             sourceStore = sourceStore,
+            settingsStore = settingsStore,
             verifiedApkDir = verifiedApkDir,
             apkInstallCallback = { pkg, localFile ->
                 val uri = FileProvider.getUriForFile(
@@ -112,152 +117,246 @@ fun DepotApp(
         )
     }
     val uiState by viewModel.uiState.collectAsState()
-    val navController = rememberNavController()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val darkTheme = resolveDarkTheme(uiState.prefs.themeMode)
 
-    LaunchedEffect(Unit) {
-        viewModel.refreshInstalled()
-        viewModel.syncAllEnabledSources()
-    }
+    DepotTheme(darkTheme = darkTheme, dynamicColor = uiState.prefs.dynamicColor) {
+        val navController = rememberNavController()
+        val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(viewModel) {
-        InstallResultReceiver.results.collect { result ->
-            viewModel.onInstallResult(result)
+        LaunchedEffect(Unit) {
+            viewModel.refreshInstalled()
+            viewModel.syncAllEnabledSources()
         }
-    }
 
-    LaunchedEffect(uiState.statusMessage) {
-        val message = uiState.statusMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
-        viewModel.clearStatusMessage()
-    }
+        LaunchedEffect(viewModel) {
+            InstallResultReceiver.results.collect { result ->
+                viewModel.onInstallResult(result)
+            }
+        }
 
-    uiState.selectedPackage?.let { pkg ->
-        PackageDetailsDialog(
-            pkg = pkg,
-            onDismiss = { viewModel.showPackageDetails(null) },
-            onInstall = {
-                viewModel.showPackageDetails(null)
-                viewModel.requestConfirmation(PendingConfirmation.Install(pkg))
-            },
-        )
-    }
+        LaunchedEffect(uiState.statusMessage) {
+            val message = uiState.statusMessage ?: return@LaunchedEffect
+            snackbarHostState.showSnackbar(message)
+            viewModel.clearStatusMessage()
+        }
 
-    uiState.pendingConfirmation?.let { confirmation ->
-        ConfirmationDialog(
-            confirmation = confirmation,
-            onConfirm = { viewModel.confirmPendingAction() },
-            onDismiss = { viewModel.requestConfirmation(null) },
-        )
-    }
+        uiState.selectedPackage?.let { pkg ->
+            val installedEntry = uiState.installed.firstOrNull { it.id == pkg.id }
+            val matchingUpdate = uiState.updates.firstOrNull { it.id == pkg.id }
+            PackageDetailSheet(
+                pkg = pkg,
+                installedEntry = installedEntry,
+                hasUpdate = matchingUpdate != null,
+                installFlowState = uiState.installFlowState,
+                onDismiss = { viewModel.showPackageDetails(null) },
+                onInstall = {
+                    viewModel.showPackageDetails(null)
+                    viewModel.requestConfirmation(PendingConfirmation.Install(pkg))
+                },
+                onUpdate = {
+                    viewModel.showPackageDetails(null)
+                    matchingUpdate?.let {
+                        viewModel.requestConfirmation(PendingConfirmation.Update(it))
+                    }
+                },
+                onOpen = {
+                    viewModel.showPackageDetails(null)
+                    context.packageManager.getLaunchIntentForPackage(pkg.id)?.let {
+                        runCatching { context.startActivity(it) }
+                    }
+                },
+                onRemove = {
+                    viewModel.showPackageDetails(null)
+                    installedEntry?.let {
+                        viewModel.requestConfirmation(PendingConfirmation.Remove(it))
+                    }
+                },
+                onCancelInstall = {
+                    viewModel.dismissTransactionState()
+                    viewModel.showPackageDetails(null)
+                },
+            )
+        }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
+        uiState.pendingConfirmation?.let { confirmation ->
+            ConfirmationDialog(
+                confirmation = confirmation,
+                onConfirm = { viewModel.confirmPendingAction() },
+                onDismiss = { viewModel.requestConfirmation(null) },
+            )
+        }
 
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (!useRail) {
-                    DepotBottomBar(navController)
-                }
-            },
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                if (useRail) {
-                    DepotNavRail(navController)
-                }
-                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    TransactionBanner(
-                        state = uiState.transactionState,
-                        onDismiss = { viewModel.dismissTransactionState() },
-                    )
-                    NavHost(
-                        navController = navController,
-                        startDestination = DepotDestination.INSTALLED.route,
-                    ) {
-                        composable(DepotDestination.INSTALLED.route) {
-                            InstalledScreen(
-                                entries = uiState.installed,
-                                onRefresh = { viewModel.refreshInstalled() },
-                                onRemoveClick = {
-                                    viewModel.requestConfirmation(PendingConfirmation.Remove(it))
-                                },
-                            )
-                        }
-                        composable(DepotDestination.BROWSE.route) {
-                            BrowseScreen(
-                                query = uiState.browseQuery,
-                                selectedCategory = uiState.selectedCategory,
-                                selectedTag = uiState.selectedTag,
-                                categories = uiState.categories,
-                                tags = uiState.availableTags,
-                                packages = uiState.filteredCatalog,
-                                onQueryChange = { viewModel.updateBrowseQuery(it) },
-                                onCategorySelect = { viewModel.selectCategory(it) },
-                                onTagSelect = { viewModel.selectTag(it) },
-                                onPackageClick = { viewModel.showPackageDetails(it) },
-                                onInstallClick = {
-                                    viewModel.requestConfirmation(PendingConfirmation.Install(it))
-                                },
-                            )
-                        }
-                        composable(DepotDestination.UPDATES.route) {
-                            UpdatesScreen(
-                                updates = uiState.updates,
-                                onUpdateClick = {
-                                    viewModel.requestConfirmation(PendingConfirmation.Update(it))
-                                },
-                                onUpdateAllClick = {
-                                    viewModel.requestConfirmation(
-                                        PendingConfirmation.UpdateAll(uiState.updates),
-                                    )
-                                },
-                            )
-                        }
-                        composable(DepotDestination.SOURCES.route) {
-                            SourcesScreen(
-                                sources = uiState.sources,
-                                onAddSource = { name, url, priority ->
-                                    viewModel.addSource(name, url, priority)
-                                },
-                                onSyncSource = { viewModel.syncSource(it) },
-                                onToggleEnabled = { viewModel.toggleSourceEnabled(it) },
-                                onMovePriority = { id, delta ->
-                                    viewModel.adjustSourcePriority(id, delta)
-                                },
-                                onRemoveSource = {
-                                    viewModel.requestConfirmation(
-                                        PendingConfirmation.RemoveSource(it),
-                                    )
-                                },
-                            )
-                        }
-                        composable(DepotDestination.SETTINGS.route) {
-                            SettingsScreen(
-                                preserveConfigByDefault = uiState.preserveConfigByDefault,
-                                backgroundChecksEnabled = uiState.backgroundChecksEnabled,
-                                cacheSizeBytes = uiState.cacheSizeBytes,
-                                canRequestInstalls = apkInstaller.canRequestInstalls(),
-                                bridgeStatus = uiState.bridgeStatus,
-                                onPreserveConfigChange = {
-                                    viewModel.setPreserveConfigByDefault(it)
-                                },
-                                onBackgroundChecksChange = { enabled ->
-                                    viewModel.setBackgroundChecksEnabled(enabled)
-                                    if (enabled) {
-                                        UpdateCheckWorker.schedule(context)
-                                    } else {
-                                        UpdateCheckWorker.cancel(context)
-                                    }
-                                },
-                                onClearCacheClick = {
-                                    viewModel.requestConfirmation(PendingConfirmation.ClearCache)
-                                },
-                            )
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                bottomBar = {
+                    if (!useRail) {
+                        DepotBottomBar(navController)
+                    }
+                },
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    if (useRail) {
+                        DepotNavRail(navController)
+                    }
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        TransactionBanner(
+                            state = uiState.transactionState,
+                            onDismiss = { viewModel.dismissTransactionState() },
+                        )
+                        NavHost(
+                            navController = navController,
+                            startDestination = DepotDestination.INSTALLED.route,
+                        ) {
+                            composable(DepotDestination.INSTALLED.route) {
+                                InstalledScreen(
+                                    entries = uiState.filteredInstalled,
+                                    query = uiState.installedQuery,
+                                    selectedFilter = uiState.installedFilter,
+                                    apkDiscovery = apkDiscovery,
+                                    onQueryChange = { viewModel.updateInstalledQuery(it) },
+                                    onFilterSelect = { viewModel.selectInstalledFilter(it) },
+                                    onRefresh = { viewModel.refreshInstalled() },
+                                    onRemoveClick = {
+                                        viewModel.requestConfirmation(PendingConfirmation.Remove(it))
+                                    },
+                                )
+                            }
+                            composable(DepotDestination.BROWSE.route) {
+                                BrowseScreen(
+                                    query = uiState.browseQuery,
+                                    searchHistory = uiState.prefs.searchHistory,
+                                    selectedCategory = uiState.selectedCategory,
+                                    selectedTag = uiState.selectedTag,
+                                    selectedSort = uiState.browseSort,
+                                    selectedInstallFilter = uiState.browseInstallFilter,
+                                    selectedRepoId = uiState.browseRepoFilter,
+                                    categories = uiState.categories,
+                                    tags = uiState.availableTags,
+                                    sources = uiState.sources,
+                                    packages = uiState.filteredCatalog,
+                                    hasConfiguredSources = uiState.sources.isNotEmpty(),
+                                    installedIds = uiState.installedIds,
+                                    onQueryChange = { viewModel.updateBrowseQuery(it) },
+                                    onSearchSubmit = { viewModel.recordSearchQuery(it) },
+                                    onClearHistory = { viewModel.clearSearchHistory() },
+                                    onCategorySelect = { viewModel.selectCategory(it) },
+                                    onTagSelect = { viewModel.selectTag(it) },
+                                    onSortSelect = { viewModel.selectBrowseSort(it) },
+                                    onInstallFilterSelect = { viewModel.selectBrowseInstallFilter(it) },
+                                    onRepoSelect = { viewModel.selectBrowseRepoFilter(it) },
+                                    onAddSourceClick = {
+                                        viewModel.requestOpenAddSource()
+                                        navController.navigateTopLevel(DepotDestination.SOURCES.route)
+                                    },
+                                    onPackageClick = { viewModel.showPackageDetails(it) },
+                                    onInstallClick = {
+                                        viewModel.requestConfirmation(PendingConfirmation.Install(it))
+                                    },
+                                )
+                            }
+                            composable(DepotDestination.UPDATES.route) {
+                                UpdatesScreen(
+                                    updates = uiState.visibleUpdates,
+                                    ignoredCount = uiState.ignoredUpdatesCount,
+                                    onCheckUpdates = { viewModel.syncAllEnabledSources() },
+                                    onUpdateClick = {
+                                        viewModel.requestConfirmation(PendingConfirmation.Update(it))
+                                    },
+                                    onUpdateAllClick = {
+                                        viewModel.requestConfirmation(
+                                            PendingConfirmation.UpdateAll(uiState.visibleUpdates),
+                                        )
+                                    },
+                                    onToggleIgnore = { viewModel.toggleIgnoreUpdate(it) },
+                                )
+                            }
+                            composable(DepotDestination.SOURCES.route) {
+                                SourcesScreen(
+                                    sources = uiState.sources,
+                                    openAddDialogRequested = uiState.openAddSourceRequested,
+                                    onAddDialogRequestConsumed = { viewModel.consumeOpenAddSource() },
+                                    onAddSource = { name, url, priority, trustedRoot, repoType ->
+                                        viewModel.addSource(name, url, priority, trustedRoot, repoType)
+                                    },
+                                    onRefreshAll = { viewModel.syncAllEnabledSources() },
+                                    onSyncSource = { viewModel.syncSource(it) },
+                                    onToggleEnabled = { viewModel.toggleSourceEnabled(it) },
+                                    onMovePriority = { id, delta ->
+                                        viewModel.adjustSourcePriority(id, delta)
+                                    },
+                                    onRemoveSource = {
+                                        viewModel.requestConfirmation(
+                                            PendingConfirmation.RemoveSource(it),
+                                        )
+                                    },
+                                    onExportJson = { viewModel.exportSourcesJson() },
+                                    onImportJson = { viewModel.importSourcesJson(it) },
+                                )
+                            }
+                            composable(DepotDestination.SETTINGS.route) {
+                                SettingsScreen(
+                                    prefs = uiState.prefs,
+                                    cacheSizeBytes = uiState.cacheSizeBytes,
+                                    canRequestInstalls = apkInstaller.canRequestInstalls(),
+                                    bridgeStatus = uiState.bridgeStatus,
+                                    transactionHistory = uiState.transactionHistory,
+                                    onThemeModeChange = { viewModel.setThemeMode(it) },
+                                    onDynamicColorChange = { viewModel.setDynamicColor(it) },
+                                    onPreserveConfigChange = {
+                                        viewModel.setPreserveConfigByDefault(it)
+                                    },
+                                    onAllowOptionalDepsChange = {
+                                        viewModel.setAllowOptionalDeps(it)
+                                    },
+                                    onBackgroundChecksChange = { enabled ->
+                                        viewModel.setBackgroundChecksEnabled(enabled)
+                                        if (enabled) {
+                                            UpdateCheckWorker.schedule(
+                                                context,
+                                                uiState.prefs.checkIntervalHours,
+                                                uiState.prefs.wifiOnlyChecks,
+                                            )
+                                        } else {
+                                            UpdateCheckWorker.cancel(context)
+                                        }
+                                    },
+                                    onCheckIntervalChange = { hours ->
+                                        viewModel.setCheckIntervalHours(hours)
+                                        if (uiState.prefs.backgroundChecksEnabled) {
+                                            UpdateCheckWorker.schedule(
+                                                context,
+                                                hours,
+                                                uiState.prefs.wifiOnlyChecks,
+                                            )
+                                        }
+                                    },
+                                    onWifiOnlyChange = { wifiOnly ->
+                                        viewModel.setWifiOnlyChecks(wifiOnly)
+                                        if (uiState.prefs.backgroundChecksEnabled) {
+                                            UpdateCheckWorker.schedule(
+                                                context,
+                                                uiState.prefs.checkIntervalHours,
+                                                wifiOnly,
+                                            )
+                                        }
+                                    },
+                                    onNotificationsChange = {
+                                        viewModel.setNotificationsEnabled(it)
+                                    },
+                                    onClearCacheClick = {
+                                        viewModel.requestConfirmation(PendingConfirmation.ClearCache)
+                                    },
+                                    onBuildDiagnostics = { viewModel.buildSanitizedDiagnostics() },
+                                    onClearHistory = { viewModel.clearTransactionHistory() },
+                                )
+                            }
                         }
                     }
                 }
@@ -393,60 +492,6 @@ private fun TransactionBanner(
 }
 
 @Composable
-private fun PackageDetailsDialog(
-    pkg: PackageSummary,
-    onDismiss: () -> Unit,
-    onInstall: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(pkg.name) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("${pkg.id} • ${pkg.version}", style = MaterialTheme.typography.labelMedium)
-                Text(pkg.description, style = MaterialTheme.typography.bodyMedium)
-                Text("Category: ${pkg.primaryCategory}", style = MaterialTheme.typography.bodySmall)
-                if (pkg.tags.isNotEmpty()) {
-                    Text(
-                        "Tags: ${pkg.tags.joinToString(", ")}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Text("License: ${pkg.license}", style = MaterialTheme.typography.bodySmall)
-                Text(
-                    "Architectures: ${pkg.architectures.joinToString(", ")}",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text("Repository: ${pkg.repositoryId}", style = MaterialTheme.typography.bodySmall)
-                if (pkg.icon.isNotBlank()) {
-                    Text("Icon: ${pkg.icon}", style = MaterialTheme.typography.bodySmall)
-                }
-                if (pkg.screenshots.isNotEmpty()) {
-                    Text(
-                        "Screenshots (${pkg.screenshots.size}): ${pkg.screenshots.joinToString(", ")}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                if (pkg.changelog.isNotBlank()) {
-                    Text("Changelog", style = MaterialTheme.typography.labelMedium)
-                    Text(pkg.changelog, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onInstall) {
-                Text("Install")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
-        },
-    )
-}
-
-@Composable
 private fun ConfirmationDialog(
     confirmation: PendingConfirmation,
     onConfirm: () -> Unit,
@@ -470,7 +515,7 @@ private fun ConfirmationDialog(
         )
         is PendingConfirmation.Remove -> Triple(
             "Remove ${confirmation.entry.name}?",
-            "Plan removal of ${confirmation.entry.id}. Preserved config files follow your policy setting.",
+            "Open Android's uninstall prompt for ${confirmation.entry.id}.",
             "Remove",
         )
         is PendingConfirmation.RemoveSource -> Triple(

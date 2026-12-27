@@ -7,7 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import org.depot.android.ui.DepotApp
-import org.depot.android.ui.theme.DepotTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -15,13 +14,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as DepotApplication
         setContent {
-            DepotTheme {
-                DepotApp(
-                    apkDiscovery = app.apkDiscovery,
-                    apkInstaller = app.apkInstaller,
-                    sourceStore = app.sourceStore,
-                )
-            }
+            DepotApp(
+                apkDiscovery = app.apkDiscovery,
+                apkInstaller = app.apkInstaller,
+                sourceStore = app.sourceStore,
+                settingsStore = app.settingsStore,
+            )
         }
     }
 }

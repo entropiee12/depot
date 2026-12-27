@@ -33,6 +33,48 @@ enum class AbiMapping(
     }
 }
 
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark"),
+}
+
+enum class BrowseSortOrder(val label: String) {
+    NAME("Name"),
+    VERSION("Version"),
+    UPDATED("Updated"),
+}
+
+enum class InstalledFilter(val label: String) {
+    ALL("All"),
+    USER("User"),
+    MANAGED("Managed"),
+}
+
+enum class BrowseInstallFilter(val label: String) {
+    ALL("All"),
+    INSTALLED("Installed"),
+    NOT_INSTALLED("Not installed"),
+}
+
+enum class RepoType(val wireName: String, val label: String) {
+    DEPOT("depot", "Depot"),
+    FDROID("fdroid", "F-Droid"),
+    ;
+
+    companion object {
+        fun fromWire(value: String): RepoType =
+            if (value.trim().equals("fdroid", ignoreCase = true)) FDROID else DEPOT
+    }
+}
+
+data class TransactionRecord(
+    val timestampMs: Long,
+    val action: String,
+    val outcome: String,
+    val detail: String,
+)
+
 enum class DistributionMode(val wireName: String, val bundlesLibdepot: Boolean) {
     APK("depot.apk", true),
     DPK("depot.dpk", false),
@@ -50,6 +92,7 @@ data class InstalledEntry(
     val versionCode: Long,
     val origin: PackageOrigin,
     val category: String = "apps",
+    val isSystemApp: Boolean = false,
 )
 
 data class PackageSummary(
@@ -69,6 +112,12 @@ data class PackageSummary(
     val changelog: String = "",
     val icon: String = "",
     val screenshots: List<String> = emptyList(),
+    val author: String = "",
+    val homepage: String = "",
+    val sourceUrl: String = "",
+    val updatedAt: Long = 0L,
+    val dependencies: List<String> = emptyList(),
+    val conflicts: List<String> = emptyList(),
 )
 
 data class UpdateItem(
@@ -86,6 +135,9 @@ data class RepositorySource(
     val priority: Int,
     val enabled: Boolean = true,
     val trustedRootPem: String = "",
+    val repoType: RepoType = RepoType.DEPOT,
+    val lastRefreshedMs: Long = 0L,
+    val packageCount: Int = 0,
 ) {
     companion object {
         /**
@@ -96,6 +148,12 @@ data class RepositorySource(
             sources
                 .filter { it.enabled }
                 .sortedWith(compareBy<RepositorySource> { it.priority }.thenBy { it.id })
+
+        /** Validates that a repository URL uses `https://` or `file://`. */
+        fun isAllowedUrl(url: String): Boolean {
+            val trimmed = url.trim().lowercase()
+            return trimmed.startsWith("https://") || trimmed.startsWith("file://")
+        }
     }
 }
 
@@ -233,6 +291,13 @@ object RepoIndexParser {
             val changelog = obj.optString("changelog", "")
             val icon = obj.optString("icon", "")
             val screenshots = readStringArray(obj.optJSONArray("screenshots"))
+            val author = obj.optString("author", "")
+            val homepage = obj.optString("homepage", "")
+            val sourceUrl = obj.optString("sourceUrl")
+                .ifBlank { obj.optString("sourceCode") }
+            val updatedAt = obj.optLong("updatedAt", 0L)
+            val dependencies = readStringArray(obj.optJSONArray("dependencies"))
+            val conflicts = readStringArray(obj.optJSONArray("conflicts"))
 
             results += PackageSummary(
                 id = id,
@@ -251,6 +316,12 @@ object RepoIndexParser {
                 changelog = changelog,
                 icon = icon,
                 screenshots = screenshots,
+                author = author,
+                homepage = homepage,
+                sourceUrl = sourceUrl,
+                updatedAt = updatedAt,
+                dependencies = dependencies,
+                conflicts = conflicts,
             )
         }
         return results

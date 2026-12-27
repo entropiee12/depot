@@ -24,6 +24,7 @@ import org.depot.android.data.bridge.DepotBridge
 import org.depot.android.data.model.BridgeResponse
 import org.depot.android.data.model.RepoIndexParser
 import org.depot.android.data.model.RepositorySource
+import org.depot.android.data.store.SettingsStore
 import org.depot.android.data.store.SourceStore
 
 /**
@@ -63,7 +64,8 @@ class UpdateCheckWorker(
             }
         }
 
-        if (discoveredCount > 0) {
+        val prefs = SettingsStore(File(applicationContext.filesDir, "depot-settings.json")).load()
+        if (discoveredCount > 0 && prefs.notificationsEnabled) {
             maybeNotify(discoveredCount)
         }
         return Result.success()
@@ -105,16 +107,22 @@ class UpdateCheckWorker(
             manager.createNotificationChannel(channel)
         }
 
-        fun schedule(context: Context) {
+        fun schedule(
+            context: Context,
+            intervalHours: Int = 12,
+            wifiOnly: Boolean = true,
+        ) {
+            val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
             val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiredNetworkType(networkType)
                 .build()
-            val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(12, TimeUnit.HOURS)
+            val clampedHours = intervalHours.coerceIn(1, 168).toLong()
+            val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(clampedHours, TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request,
             )
         }

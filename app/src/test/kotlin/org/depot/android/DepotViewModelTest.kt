@@ -6,13 +6,18 @@ import android.content.pm.PackageInstaller
 import java.io.File
 import org.depot.android.data.bridge.BridgeClient
 import org.depot.android.data.model.BridgeStatus
+import org.depot.android.data.model.BrowseInstallFilter
+import org.depot.android.data.model.BrowseSortOrder
 import org.depot.android.data.model.InstallFlowState
 import org.depot.android.data.model.InstallResult
 import org.depot.android.data.model.PackageSummary
 import org.depot.android.data.model.PendingConfirmation
 import org.depot.android.data.model.RepoIndexParser
+import org.depot.android.data.model.RepoType
 import org.depot.android.data.model.RepositorySource
+import org.depot.android.data.model.ThemeMode
 import org.depot.android.data.model.TransactionState
+import org.depot.android.data.store.SettingsStore
 import org.depot.android.data.store.SourceStore
 import org.depot.android.viewmodel.DepotViewModel
 import org.junit.Assert.assertEquals
@@ -378,5 +383,99 @@ class DepotViewModelTest {
         assertEquals("Initial release", parsed[0].changelog)
         assertEquals("assets/icon.png", parsed[0].icon)
         assertEquals(listOf("assets/s1.png", "assets/s2.png"), parsed[0].screenshots)
+    }
+
+    @Test
+    fun wave4PreferencesValidationFilteringHistoryAndDiagnostics() {
+        val settingsFile = File(tempFolder.root, "settings.json")
+        val sourceFile = File(tempFolder.root, "sources.json")
+        val settingsStore = SettingsStore(settingsFile)
+        val sourceStore = SourceStore(sourceFile)
+        val bridge = FakeBridgeClient()
+
+        val vm = DepotViewModel(
+            sourceStore = sourceStore,
+            settingsStore = settingsStore,
+            bridgeClient = bridge,
+            clockMs = { 1_700_000_000_000L },
+        )
+
+        // Reject http:// and duplicates
+        assertTrue(vm.addSource("Bad", "http://example.org/repo", 10) != null)
+        assertEquals(null, vm.addSource("Official", "https://example.org/a", 10, repoType = RepoType.DEPOT))
+        assertTrue(vm.addSource("Official", "https://example.org/b", 20) != null)
+        assertTrue(vm.addSource("Mirror", "https://example.org/a/", 20) != null)
+        assertEquals(1, vm.uiState.value.sources.size)
+
+        // Persist ThemeMode & search history
+        vm.setThemeMode(ThemeMode.DARK)
+        vm.recordSearchQuery("alpha")
+        vm.recordSearchQuery("beta")
+        vm.recordSearchQuery("alpha")
+        val reloaded = DepotViewModel(
+            sourceStore = sourceStore,
+            settingsStore = settingsStore,
+            bridgeClient = bridge,
+        )
+        assertEquals(ThemeMode.DARK, reloaded.uiState.value.prefs.themeMode)
+        assertEquals(listOf("alpha", "beta"), reloaded.uiState.value.prefs.searchHistory)
+
+        // Sorting & filtering
+        val catalog = listOf(
+            PackageSummary(
+                id = "org.a",
+                name = "Zeta",
+                version = "2.0.0",
+                summary = "s1",
+                primaryCategory = "apps",
+                tags = emptyList(),
+                repositoryId = "official",
+                architectures = listOf("arm64"),
+                author = "Alice",
+                updatedAt = 200L,
+            ),
+            PackageSummary(
+                id = "org.b",
+                name = "Alpha",
+                version = "1.0.0",
+                summary = "s2",
+                primaryCategory = "apps",
+                tags = emptyList(),
+                repositoryId = "community",
+                architectures = listOf("arm64"),
+                author = "Bob",
+                updatedAt = 100L,
+            ),
+        )
+        val byUpdated = org.depot.android.viewmodel.DepotUiState.filterAndSortCatalog(
+            catalog = catalog,
+            query = "",
+            category = null,
+            tag = null,
+            repoFilter = null,
+            installFilter = BrowseInstallFilter.ALL,
+            installedIds = emptySet(),
+            sortOrder = BrowseSortOrder.UPDATED,
+        )
+        assertEquals(listOf("org.a", "org.b"), byUpdated.map { it.id })
+        val byAuthor = org.depot.android.viewmodel.DepotUiState.filterAndSortCatalog(
+            catalog = catalog,
+            query = "bob",
+            category = null,
+            tag = null,
+            repoFilter = "community",
+            installFilter = BrowseInstallFilter.NOT_INSTALLED,
+            installedIds = setOf("org.a"),
+            sortOrder = BrowseSortOrder.NAME,
+        )
+        assertEquals(listOf("org.b"), byAuthor.map { it.id })
+
+        // Ignore updates & diagnostics
+        vm.toggleIgnoreUpdate("org.a")
+        assertTrue("org.a" in vm.uiState.value.prefs.ignoredUpdateIds)
+        val diag = vm.buildSanitizedDiagnostics()
+        assertTrue(diag.contains("theme_mode: DARK"))
+        assertFalse(diag.contains("trustedRootPem"))
+        assertTrue(vm.uiState.value.transactionHistory.isNotEmpty())
     }
 }
