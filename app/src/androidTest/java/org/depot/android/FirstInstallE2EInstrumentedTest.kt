@@ -94,6 +94,21 @@ class FirstInstallE2EInstrumentedTest {
         device.executeShellCommand(
             "appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow",
         )
+        // Persist valid-v1 into app filesDir BEFORE starting MainActivity so it loads populated UI
+        val appSourcesFile = File(context.filesDir, "depot-sources.json")
+        val prevSourcesBackup = if (appSourcesFile.exists()) appSourcesFile.readText() else null
+        SourceStore(appSourcesFile).save(
+            listOf(
+                RepositorySource(
+                    id = "e2e-v1",
+                    name = "E2E v1",
+                    url = "file://$repoBase/valid-v1",
+                    priority = 10,
+                    enabled = true,
+                    trustedRootPem = v1RootJson,
+                ),
+            ),
+        )
         device.executeShellCommand(
             "am start -n ${context.packageName}/.MainActivity",
         )
@@ -167,7 +182,37 @@ class FirstInstallE2EInstrumentedTest {
             // Capture populated state screenshots via shell-UID screencap -p
             val shotDir = "/data/local/tmp/depot-screenshots"
             device.executeShellCommand("mkdir -p $shotDir")
+            device.wait(Until.findObject(By.text("Sources")), 5_000)?.click()
+            device.waitForIdle(2_000)
             device.executeShellCommand("screencap -p $shotDir/06-sources-populated.png")
+            device.wait(Until.findObject(By.text("Browse")), 5_000)?.click()
+            device.waitForIdle(3_000)
+            device.executeShellCommand("screencap -p $shotDir/02-browse-populated.png")
+            device.wait(Until.findObject(By.textContains("Search")), 3_000)?.let { field ->
+                field.click()
+                field.text = "Sample"
+                device.pressEnter()
+                device.waitForIdle(2_000)
+            }
+            device.executeShellCommand("screencap -p $shotDir/03-search-results.png")
+            device.wait(Until.findObject(By.text("Sample App")), 4_000)?.let { pkgCard ->
+                pkgCard.click()
+                device.waitForIdle(2_000)
+                device.executeShellCommand("screencap -p $shotDir/04-package-details.png")
+                device.wait(Until.findObject(By.text("Close")), 3_000)?.click()
+                device.waitForIdle(1_000)
+            } ?: device.executeShellCommand("screencap -p $shotDir/04-package-details.png")
+            device.wait(Until.findObject(By.text("Updates")), 5_000)?.click()
+            device.waitForIdle(2_000)
+            device.executeShellCommand("screencap -p $shotDir/05-updates-available.png")
+            device.wait(Until.findObject(By.text("Settings")), 5_000)?.click()
+            device.waitForIdle(2_000)
+            device.wait(Until.findObject(By.text("Dark")), 3_000)?.click()
+            device.wait(Until.findObject(By.text("Browse")), 5_000)?.click()
+            device.waitForIdle(2_000)
+            device.executeShellCommand("screencap -p $shotDir/07-dark-populated.png")
+            device.wait(Until.findObject(By.text("Settings")), 5_000)?.click()
+            device.wait(Until.findObject(By.text("System")), 3_000)?.click()
             val fetchV1 = BridgeResponse.parse(
                 DepotBridge.fetchTargetToFile(
                     repoId = v1Source.id,
@@ -277,6 +322,7 @@ class FirstInstallE2EInstrumentedTest {
             InstrumentationRegistry.getInstrumentation().sendStatus(0, bundle)
         } finally {
             // Test-harness cleanup only.
+            if (prevSourcesBackup != null) appSourcesFile.writeText(prevSourcesBackup) else appSourcesFile.delete()
             device.executeShellCommand("pm uninstall org.depot.sample")
             DepotBridge.shutdownEngine()
         }

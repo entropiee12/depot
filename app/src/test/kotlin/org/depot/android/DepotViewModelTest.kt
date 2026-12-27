@@ -103,6 +103,15 @@ class DepotViewModelTest {
             return nextResponse
         }
 
+        override fun fetchFdroidIndexJson(
+            repoId: String,
+            repoUrl: String,
+            indexJson: String,
+        ): String {
+            lastCall = "fdroid:$repoId:$repoUrl"
+            return nextResponse
+        }
+
         override fun planUpgradeAllJson(
             installedJson: String,
             candidatesJson: String,
@@ -477,5 +486,74 @@ class DepotViewModelTest {
         assertTrue(diag.contains("theme_mode: DARK"))
         assertFalse(diag.contains("trustedRootPem"))
         assertTrue(vm.uiState.value.transactionHistory.isNotEmpty())
+    }
+
+    @Test
+    fun fdroidSourceDispatchesToFetchFdroidIndexAndFailsClosedOnInvalid() {
+        val bridge = FakeBridgeClient()
+        val vm = DepotViewModel(bridgeClient = bridge)
+
+        // Plaintext http:// F-Droid repo is rejected before calling the bridge
+        val insecure = RepositorySource(
+            id = "fdroid-bad",
+            name = "Insecure",
+            url = "http://example.org/fdroid/repo",
+            priority = 50,
+            repoType = RepoType.FDROID,
+        )
+        vm.fetchRepoIndex(insecure)
+        assertTrue(vm.uiState.value.transactionState is TransactionState.Error)
+        assertEquals("", bridge.lastCall)
+
+        // Valid F-Droid source dispatches to fetchFdroidIndexJson and populates rich catalog fields
+        val fdroidSource = RepositorySource(
+            id = "fdroid-ok",
+            name = "F-Droid",
+            url = "https://example.org/fdroid/repo",
+            priority = 50,
+            repoType = RepoType.FDROID,
+        )
+        bridge.nextResponse = """
+            {
+              "ok": true,
+              "data": {
+                "packages": [
+                  {
+                    "id": "org.example.notes",
+                    "name": "Notes",
+                    "version": "1.2.3",
+                    "summary": "Simple notes",
+                    "description": "Offline markdown notes",
+                    "primaryCategory": "productivity",
+                    "author": "Example Author",
+                    "license": "GPL-3.0-or-later",
+                    "homepage": "https://example.org/notes",
+                    "sourceCode": "https://example.org/notes-src",
+                    "icon": "icons/notes.png",
+                    "screenshots": ["shots/1.png"],
+                    "changelog": "Added dark mode",
+                    "architectures": ["arm64"]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        vm.fetchRepoIndex(fdroidSource, fdroidIndexJson = "{}")
+        assertEquals("fdroid:fdroid-ok:https://example.org/fdroid/repo", bridge.lastCall)
+        assertEquals(1, vm.uiState.value.catalog.size)
+        val pkg = vm.uiState.value.catalog.first()
+        assertEquals("Example Author", pkg.author)
+        assertEquals("GPL-3.0-or-later", pkg.license)
+        assertEquals("https://example.org/notes", pkg.homepage)
+        assertEquals("https://example.org/notes-src", pkg.sourceUrl)
+        assertEquals("icons/notes.png", pkg.icon)
+        assertEquals(listOf("shots/1.png"), pkg.screenshots)
+        assertEquals("Added dark mode", pkg.changelog)
+
+        // Invalid F-Droid metadata fails closed without clobbering existing catalog
+        bridge.nextResponse = "{\"ok\":false,\"error\":\"invalid sha256 digest\"}"
+        vm.fetchRepoIndex(fdroidSource, fdroidIndexJson = "{bad}")
+        assertTrue(vm.uiState.value.transactionState is TransactionState.Error)
+        assertEquals(1, vm.uiState.value.catalog.size)
     }
 }
