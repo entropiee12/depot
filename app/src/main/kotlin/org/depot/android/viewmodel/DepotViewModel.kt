@@ -530,19 +530,41 @@ class DepotViewModel(
         }
     }
 
-    fun fetchRepoIndex(source: RepositorySource, indexTargetPath: String = "index.json") {
+    fun fetchRepoIndex(
+        source: RepositorySource,
+        indexTargetPath: String = "index.json",
+        fdroidIndexJson: String = "",
+    ) {
+        if (!RepositorySource.isAllowedUrl(source.url)) {
+            val message = "Only https:// or file:// repository URLs are allowed."
+            recordHistory("Sync ${source.name}", "error", message)
+            _uiState.update {
+                it.copy(
+                    transactionState = TransactionState.Error(message),
+                    statusMessage = message,
+                )
+            }
+            return
+        }
         val base = source.url.trimEnd('/')
         _uiState.update { it.copy(transactionState = TransactionState.InProgress("Syncing ${source.name}")) }
         try {
-            val response = BridgeResponse.parse(
+            val rawResponse = if (source.repoType == RepoType.FDROID) {
+                bridgeClient.fetchFdroidIndexJson(
+                    repoId = source.id,
+                    repoUrl = base,
+                    indexJson = fdroidIndexJson,
+                )
+            } else {
                 bridgeClient.fetchRepoIndexJson(
                     repoId = source.id,
                     metadataBaseUrl = "$base/metadata",
                     targetsBaseUrl = "$base/targets",
                     trustedRootJson = source.trustedRootPem,
                     indexTargetPath = indexTargetPath,
-                ),
-            )
+                )
+            }
+            val response = BridgeResponse.parse(rawResponse)
             if (!response.ok) {
                 val message = response.error ?: "Repository verification failed"
                 recordHistory("Sync ${source.name}", "error", message)
