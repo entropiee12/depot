@@ -38,6 +38,8 @@ data class DepotUiState(
     val sources: List<RepositorySource> = emptyList(),
     val heldPackageIds: Set<String> = emptySet(),
     val preserveConfigByDefault: Boolean = true,
+    val backgroundChecksEnabled: Boolean = false,
+    val cacheSizeBytes: Long = 0L,
     val bridgeStatus: BridgeStatus = DepotBridge.status(),
     val selectedPackage: PackageSummary? = null,
     val pendingConfirmation: PendingConfirmation? = null,
@@ -97,6 +99,7 @@ class DepotViewModel(
     private val _uiState = MutableStateFlow(
         DepotUiState(
             sources = sourceStore?.load() ?: emptyList(),
+            cacheSizeBytes = computeDirBytes(verifiedApkDir),
             bridgeStatus = bridgeClient.status(),
         ),
     )
@@ -192,6 +195,9 @@ class DepotViewModel(
                         ),
                     )
                 }
+            }
+            PendingConfirmation.ClearCache -> {
+                clearVerifiedCache()
             }
         }
     }
@@ -652,7 +658,48 @@ class DepotViewModel(
         _uiState.update { it.copy(preserveConfigByDefault = preserve) }
     }
 
+    fun setBackgroundChecksEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(backgroundChecksEnabled = enabled) }
+    }
+
+    fun refreshCacheSize() {
+        _uiState.update { it.copy(cacheSizeBytes = computeDirBytes(verifiedApkDir)) }
+    }
+
+    fun clearVerifiedCache() {
+        val dir = verifiedApkDir
+        if (dir == null || !dir.exists()) {
+            _uiState.update {
+                it.copy(
+                    cacheSizeBytes = 0L,
+                    transactionState = TransactionState.Completed("Cache is already empty."),
+                )
+            }
+            return
+        }
+        val freed = computeDirBytes(dir)
+        dir.listFiles()?.forEach { child ->
+            child.deleteRecursively()
+        }
+        val remaining = computeDirBytes(dir)
+        val msg = "Cleared cache (freed ${freed - remaining} bytes)."
+        _uiState.update {
+            it.copy(
+                cacheSizeBytes = remaining,
+                transactionState = TransactionState.Completed(msg),
+                statusMessage = msg,
+            )
+        }
+    }
+
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    private companion object {
+        fun computeDirBytes(dir: File?): Long {
+            if (dir == null || !dir.exists()) return 0L
+            return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }
     }
 }

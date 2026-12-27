@@ -10,6 +10,9 @@
          administrator / enterprise policies. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Optional update notifications on API 33+. Gracefully skipped if denied. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- Respect Android package visibility rules (API 30+) rather than
          requesting broad QUERY_ALL_PACKAGES unless explicitly justified. -->
     <queries>

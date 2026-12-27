@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import java.io.File
 import org.depot.android.android.apk.ApkDiscovery
 import org.depot.android.data.bridge.DepotBridge
@@ -63,11 +64,27 @@ class DepotInstrumentedTest {
     }
 
     @Test
-    fun composeNavigationTabsSwitchCleanly() {
+    fun composeNavigationTabsSwitchCleanlyAndCaptureScreenshots() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val shotDir = File("/data/local/tmp/depot-screenshots").apply { mkdirs() }
+
+        composeRule.waitForIdle()
+        device.takeScreenshot(File(shotDir, "01-installed.png"))
+
         composeRule.onNodeWithText("Browse").performClick()
         composeRule.onNodeWithText("Search packages or tags").assertIsDisplayed()
+        device.takeScreenshot(File(shotDir, "02-browse.png"))
+
+        composeRule.onNodeWithText("Updates").performClick()
+        composeRule.waitForIdle()
+        device.takeScreenshot(File(shotDir, "03-updates.png"))
+
+        composeRule.onNodeWithText("Sources").performClick()
+        composeRule.waitForIdle()
+        device.takeScreenshot(File(shotDir, "04-sources.png"))
 
         composeRule.onNodeWithText("Settings").performClick()
         composeRule.onNodeWithText("Standard unrooted mode").assertIsDisplayed()
+        device.takeScreenshot(File(shotDir, "05-settings.png"))
     }
 }

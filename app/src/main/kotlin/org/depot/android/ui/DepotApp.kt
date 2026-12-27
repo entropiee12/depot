@@ -61,6 +61,7 @@ import org.depot.android.data.model.PackageSummary
 import org.depot.android.data.model.PendingConfirmation
 import org.depot.android.data.model.TransactionState
 import org.depot.android.data.store.SourceStore
+import org.depot.android.data.worker.UpdateCheckWorker
 import org.depot.android.ui.screens.BrowseScreen
 import org.depot.android.ui.screens.InstalledScreen
 import org.depot.android.ui.screens.SettingsScreen
@@ -238,10 +239,23 @@ fun DepotApp(
                         composable(DepotDestination.SETTINGS.route) {
                             SettingsScreen(
                                 preserveConfigByDefault = uiState.preserveConfigByDefault,
+                                backgroundChecksEnabled = uiState.backgroundChecksEnabled,
+                                cacheSizeBytes = uiState.cacheSizeBytes,
                                 canRequestInstalls = apkInstaller.canRequestInstalls(),
                                 bridgeStatus = uiState.bridgeStatus,
                                 onPreserveConfigChange = {
                                     viewModel.setPreserveConfigByDefault(it)
+                                },
+                                onBackgroundChecksChange = { enabled ->
+                                    viewModel.setBackgroundChecksEnabled(enabled)
+                                    if (enabled) {
+                                        UpdateCheckWorker.schedule(context)
+                                    } else {
+                                        UpdateCheckWorker.cancel(context)
+                                    }
+                                },
+                                onClearCacheClick = {
+                                    viewModel.requestConfirmation(PendingConfirmation.ClearCache)
                                 },
                             )
                         }
@@ -404,6 +418,19 @@ private fun PackageDetailsDialog(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text("Repository: ${pkg.repositoryId}", style = MaterialTheme.typography.bodySmall)
+                if (pkg.icon.isNotBlank()) {
+                    Text("Icon: ${pkg.icon}", style = MaterialTheme.typography.bodySmall)
+                }
+                if (pkg.screenshots.isNotEmpty()) {
+                    Text(
+                        "Screenshots (${pkg.screenshots.size}): ${pkg.screenshots.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (pkg.changelog.isNotBlank()) {
+                    Text("Changelog", style = MaterialTheme.typography.labelMedium)
+                    Text(pkg.changelog, style = MaterialTheme.typography.bodySmall)
+                }
             }
         },
         confirmButton = {
@@ -450,6 +477,11 @@ private fun ConfirmationDialog(
             "Remove repository ${confirmation.source.name}?",
             "Depot will stop checking ${confirmation.source.url} for metadata and updates.",
             "Remove",
+        )
+        PendingConfirmation.ClearCache -> Triple(
+            "Clear verified APK cache?",
+            "Deletes downloaded verified APKs stored in Depot's app cache directory.",
+            "Clear",
         )
     }
 

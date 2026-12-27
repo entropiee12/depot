@@ -89,11 +89,15 @@ class FirstInstallE2EInstrumentedTest {
         val verifiedDir = File(context.cacheDir, "verified-apks").apply { mkdirs() }
         val installer = ApkInstaller(context)
 
-        // Test-harness only: ensure clean start and allow native Install prompt instead of Settings redirect.
+        // Test-harness only: ensure clean start, clear stale focus, and allow native Install prompt.
         device.executeShellCommand("pm uninstall org.depot.sample")
         device.executeShellCommand(
             "appops set ${context.packageName} REQUEST_INSTALL_PACKAGES allow",
         )
+        device.executeShellCommand(
+            "am start -n ${context.packageName}/.MainActivity",
+        )
+        device.waitForIdle(3_000)
 
         try {
             // 1. Tampered metadata fails closed
@@ -174,9 +178,13 @@ class FirstInstallE2EInstrumentedTest {
             val v1Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", v1Apk)
             val v1Session = installer.installFromUri(v1Uri, v1Pkg.name)
             assertTrue("Expected valid v1 session", v1Session >= 0)
-            val installBtn = device.wait(Until.findObject(By.text("Install")), 10_000)
+            val installBtn = device.wait(Until.findObject(By.text("Install")), 20_000)
                 ?: device.wait(Until.findObject(By.textContains("INSTALL")), 5_000)
-            assertTrue("Expected native Install button for 1.0.0", installBtn != null)
+                ?: device.wait(Until.findObject(By.text("install")), 5_000)
+            assertTrue(
+                "Expected native Install button for 1.0.0 (current package: ${device.currentPackageName})",
+                installBtn != null,
+            )
             installBtn!!.click()
             assertEquals(
                 "1.0.0" to 1L,

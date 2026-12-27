@@ -1,0 +1,81 @@
+name: android-emulator-matrix
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator-matrix:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [33, 34, 35, 36]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -la /dev/kvm || echo "KVM unavailable"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Rust x86_64 target and cargo-ndk
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          yes | "${SDKMANAGER}" --licenses > /dev/null || true
+          "${SDKMANAGER}" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018" >> "${GITHUB_ENV}"
+          rustup target add x86_64-linux-android
+          cargo install cargo-ndk --locked --version 3.5.4
+
+      - name: Build x86_64 native library with embedded libdepot
+        working-directory: rust/depot-jni
+        run: |
+          cargo ndk -t x86_64 -o ../../app/src/main/jniLibs build --release --features jni-bindings
+
+      - name: Build disposable signed test APK and TUF 1.0 repo
+        env:
+          ANDROID_BUILD_TOOLS_VERSION: "35.0.0"
+          ANDROID_COMPILE_SDK: "35"
+        run: |
+          chmod +x scripts/e2e/build-test-repo.sh
+          ./scripts/e2e/build-test-repo.sh "${RUNNER_TEMP}/depot-e2e"
+
+      - name: Run instrumentation tests on Android API ${{ matrix.api-level }} (x86_64)
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          profile: Nexus 6
+          disable-animations: true
+          script: |
+            adb shell rm -rf /data/local/tmp/depot-e2e /data/local/tmp/depot-screenshots
+            adb shell mkdir -p /data/local/tmp/depot-screenshots
+            adb shell chmod -R a+rwx /data/local/tmp/depot-screenshots
+            adb push "${RUNNER_TEMP}/depot-e2e" /data/local/tmp/depot-e2e
+            adb shell chmod -R a+rX /data/local/tmp/depot-e2e
+            ./gradlew --no-daemon connectedApkDebugAndroidTest

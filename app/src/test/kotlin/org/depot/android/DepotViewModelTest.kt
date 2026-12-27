@@ -345,4 +345,38 @@ class DepotViewModelTest {
         vmWithCatalog.fetchRepoIndex(vmWithCatalog.uiState.value.sources.first())
         assertEquals(listOf(sampleCandidate.id), vmWithCatalog.uiState.value.catalog.map { it.id })
     }
+
+    @Test
+    fun clearVerifiedCacheFreesBytesAndParsesRichMetadata() {
+        val cacheDir = tempFolder.newFolder("verified-apks")
+        val dummyApk = File(cacheDir, "sample.apk").apply { writeBytes(ByteArray(2048)) }
+        val vm = DepotViewModel(
+            bridgeClient = FakeBridgeClient(),
+            verifiedApkDir = cacheDir,
+        )
+        assertEquals(2048L, vm.uiState.value.cacheSizeBytes)
+        vm.requestConfirmation(PendingConfirmation.ClearCache)
+        vm.confirmPendingAction()
+        assertFalse(dummyApk.exists())
+        assertEquals(0L, vm.uiState.value.cacheSizeBytes)
+
+        val richJson = """
+            {
+              "packages": [
+                {
+                  "id": "org.depot.rich",
+                  "name": "Rich App",
+                  "version": "1.0.0",
+                  "changelog": "Initial release",
+                  "icon": "assets/icon.png",
+                  "screenshots": ["assets/s1.png", "assets/s2.png"]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = RepoIndexParser.parsePackages(richJson, "official")
+        assertEquals("Initial release", parsed[0].changelog)
+        assertEquals("assets/icon.png", parsed[0].icon)
+        assertEquals(listOf("assets/s1.png", "assets/s2.png"), parsed[0].screenshots)
+    }
 }
