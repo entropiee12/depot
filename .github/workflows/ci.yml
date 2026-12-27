@@ -206,7 +206,8 @@ jobs:
             adb shell chmod -R a+rX /data/local/tmp/depot-e2e
             ./gradlew --no-daemon connectedApkDebugAndroidTest
             mkdir -p "${RUNNER_TEMP}/depot-screenshots"
-            adb pull /data/local/tmp/depot-screenshots "${RUNNER_TEMP}/" || true
+            adb pull /data/local/tmp/depot-screenshots/. "${RUNNER_TEMP}/depot-screenshots/"
+            ls -lh "${RUNNER_TEMP}/depot-screenshots/"
 
       - name: Upload emulator screenshots
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -214,4 +215,4 @@ jobs:
         with:
           name: depot-emulator-screenshots
           path: ${{ runner.temp }}/depot-screenshots/*.png
-          if-no-files-found: warn
+          if-no-files-found: error
