@@ -21,7 +21,7 @@ jni-bindings = ["dep:jni"]
 
 [dependencies]
 chrono = { version = "0.4", optional = true }
-depot-engine = { git = "https://github.com/entropiee12/libdepot.git", rev = "f7fdde58932c3cfd8718cd2125f15148313dd5d0", optional = true }
+depot-engine = { git = "https://github.com/entropiee12/libdepot.git", rev = "9a1bfb813eb247e19bad4e632bdbd466ab2e7de8", optional = true }
 jni = { version = "0.21", optional = true }
 semver = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }

@@ -66,25 +66,28 @@ class DepotInstrumentedTest {
     @Test
     fun composeNavigationTabsSwitchCleanlyAndCaptureScreenshots() {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        val shotDir = File("/data/local/tmp/depot-screenshots").apply { mkdirs() }
+        val shotDir = "/data/local/tmp/depot-screenshots"
+        device.executeShellCommand("mkdir -p $shotDir")
 
-        composeRule.waitForIdle()
-        device.takeScreenshot(File(shotDir, "01-installed.png"))
+        fun capture(name: String) {
+            composeRule.waitForIdle()
+            device.executeShellCommand("screencap -p $shotDir/$name")
+        }
+
+        capture("01-installed.png")
 
         composeRule.onNodeWithText("Browse").performClick()
         composeRule.onNodeWithText("Search packages or tags").assertIsDisplayed()
-        device.takeScreenshot(File(shotDir, "02-browse.png"))
+        capture("02-browse.png")
 
         composeRule.onNodeWithText("Updates").performClick()
-        composeRule.waitForIdle()
-        device.takeScreenshot(File(shotDir, "03-updates.png"))
+        capture("03-updates.png")
 
         composeRule.onNodeWithText("Sources").performClick()
-        composeRule.waitForIdle()
-        device.takeScreenshot(File(shotDir, "04-sources.png"))
+        capture("04-sources.png")
 
         composeRule.onNodeWithText("Settings").performClick()
         composeRule.onNodeWithText("Standard unrooted mode").assertIsDisplayed()
-        device.takeScreenshot(File(shotDir, "05-settings.png"))
+        capture("05-settings.png")
     }
 }
