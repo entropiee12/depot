@@ -3,7 +3,9 @@
 package org.depot.android.android.apk
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
 import android.os.Build
 import org.depot.android.data.model.InstalledEntry
 import org.depot.android.data.model.PackageOrigin
@@ -54,6 +56,7 @@ class ApkDiscovery(private val packageManager: PackageManager) {
                 @Suppress("DEPRECATION")
                 pkgInfo.versionCode.toLong()
             }
+            val isSystem = ((pkgInfo.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) != 0
 
             seen[pkgName] = InstalledEntry(
                 id = pkgName,
@@ -62,9 +65,17 @@ class ApkDiscovery(private val packageManager: PackageManager) {
                 versionCode = versionCode,
                 origin = PackageOrigin.ANDROID_PACKAGE_MANAGER,
                 category = "apps",
+                isSystemApp = isSystem,
             )
         }
 
         return seen.values.sortedBy { it.name.lowercase() }
     }
+
+    fun loadAppIcon(packageName: String): Drawable? =
+        try {
+            packageManager.getApplicationIcon(packageName)
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
 }

@@ -17,38 +17,77 @@ import org.depot.android.data.bridge.BridgeClient
 import org.depot.android.data.bridge.DepotBridge
 import org.depot.android.data.model.BridgeResponse
 import org.depot.android.data.model.BridgeStatus
+import org.depot.android.data.model.BrowseInstallFilter
+import org.depot.android.data.model.BrowseSortOrder
 import org.depot.android.data.model.InstallFlowState
 import org.depot.android.data.model.InstallResult
 import org.depot.android.data.model.InstalledEntry
+import org.depot.android.data.model.InstalledFilter
+import org.depot.android.data.model.PackageOrigin
 import org.depot.android.data.model.PackageSummary
 import org.depot.android.data.model.PendingConfirmation
 import org.depot.android.data.model.RepoIndexParser
+import org.depot.android.data.model.RepoType
 import org.depot.android.data.model.RepositorySource
+import org.depot.android.data.model.ThemeMode
+import org.depot.android.data.model.TransactionRecord
 import org.depot.android.data.model.TransactionState
 import org.depot.android.data.model.UpdateItem
+import org.depot.android.data.store.AppPreferences
+import org.depot.android.data.store.SettingsStore
 import org.depot.android.data.store.SourceStore
 
 data class DepotUiState(
     val installed: List<InstalledEntry> = emptyList(),
+    val installedQuery: String = "",
+    val installedFilter: InstalledFilter = InstalledFilter.ALL,
     val browseQuery: String = "",
     val selectedCategory: String? = null,
     val selectedTag: String? = null,
+    val browseSort: BrowseSortOrder = BrowseSortOrder.NAME,
+    val browseInstallFilter: BrowseInstallFilter = BrowseInstallFilter.ALL,
+    val browseRepoFilter: String? = null,
     val catalog: List<PackageSummary> = emptyList(),
     val updates: List<UpdateItem> = emptyList(),
     val sources: List<RepositorySource> = emptyList(),
     val heldPackageIds: Set<String> = emptySet(),
-    val preserveConfigByDefault: Boolean = true,
-    val backgroundChecksEnabled: Boolean = false,
+    val prefs: AppPreferences = AppPreferences(),
     val cacheSizeBytes: Long = 0L,
     val bridgeStatus: BridgeStatus = DepotBridge.status(),
     val selectedPackage: PackageSummary? = null,
     val pendingConfirmation: PendingConfirmation? = null,
     val transactionState: TransactionState = TransactionState.Idle,
+    val transactionHistory: List<TransactionRecord> = emptyList(),
     val installFlowState: InstallFlowState = InstallFlowState.Idle,
+    val openAddSourceRequested: Boolean = false,
     val statusMessage: String? = null,
 ) {
+    val preserveConfigByDefault: Boolean get() = prefs.preserveConfigByDefault
+    val backgroundChecksEnabled: Boolean get() = prefs.backgroundChecksEnabled
+
+    val installedIds: Set<String>
+        get() = installed.mapTo(mutableSetOf()) { it.id }
+
+    val filteredInstalled: List<InstalledEntry>
+        get() = filterInstalled(installed, installedQuery, installedFilter)
+
     val filteredCatalog: List<PackageSummary>
-        get() = filterCatalog(catalog, browseQuery, selectedCategory, selectedTag)
+        get() = filterAndSortCatalog(
+            catalog = catalog,
+            query = browseQuery,
+            category = selectedCategory,
+            tag = selectedTag,
+            repoFilter = browseRepoFilter,
+            installFilter = browseInstallFilter,
+            installedIds = installedIds,
+            sortOrder = browseSort,
+        )
+
+    val visibleUpdates: List<UpdateItem>
+        get() = updates.filterNot { it.id in prefs.ignoredUpdateIds }
+
+    val ignoredUpdatesCount: Int
+        get() = updates.count { it.id in prefs.ignoredUpdateIds }
 
     val categories: List<String>
         get() = catalog.map { it.primaryCategory }.distinct().sorted()
@@ -64,22 +103,78 @@ data class DepotUiState(
         get() = RepositorySource.orderedEnabled(sources)
 
     companion object {
+        fun filterInstalled(
+            installed: List<InstalledEntry>,
+            query: String,
+            filter: InstalledFilter,
+        ): List<InstalledEntry> {
+            val q = query.trim().lowercase()
+            return installed.filter { entry ->
+                val matchesFilter = when (filter) {
+                    InstalledFilter.ALL -> true
+                    InstalledFilter.USER -> !entry.isSystemApp
+                    InstalledFilter.MANAGED -> entry.origin == PackageOrigin.DEPOT_ENGINE
+                }
+                val matchesQuery = q.isEmpty() ||
+                    entry.name.lowercase().contains(q) ||
+                    entry.id.lowercase().contains(q)
+                matchesFilter && matchesQuery
+            }
+        }
+
         fun filterCatalog(
             catalog: List<PackageSummary>,
             query: String,
             category: String?,
             tag: String?,
+        ): List<PackageSummary> = filterAndSortCatalog(
+            catalog = catalog,
+            query = query,
+            category = category,
+            tag = tag,
+            repoFilter = null,
+            installFilter = BrowseInstallFilter.ALL,
+            installedIds = emptySet(),
+            sortOrder = BrowseSortOrder.NAME,
+        )
+
+        fun filterAndSortCatalog(
+            catalog: List<PackageSummary>,
+            query: String,
+            category: String?,
+            tag: String?,
+            repoFilter: String?,
+            installFilter: BrowseInstallFilter,
+            installedIds: Set<String>,
+            sortOrder: BrowseSortOrder,
         ): List<PackageSummary> {
             val q = query.trim().lowercase()
-            return catalog.filter { pkg ->
+            val filtered = catalog.filter { pkg ->
                 val matchesCategory = category == null || pkg.primaryCategory == category
                 val matchesTag = tag == null || pkg.tags.any { it.equals(tag, ignoreCase = true) }
+                val matchesRepo = repoFilter == null || pkg.repositoryId == repoFilter
+                val matchesInstall = when (installFilter) {
+                    BrowseInstallFilter.ALL -> true
+                    BrowseInstallFilter.INSTALLED -> pkg.id in installedIds
+                    BrowseInstallFilter.NOT_INSTALLED -> pkg.id !in installedIds
+                }
                 val matchesQuery = q.isEmpty() ||
                     pkg.name.lowercase().contains(q) ||
                     pkg.id.lowercase().contains(q) ||
                     pkg.summary.lowercase().contains(q) ||
+                    pkg.description.lowercase().contains(q) ||
+                    pkg.author.lowercase().contains(q) ||
                     pkg.tags.any { it.lowercase().contains(q) }
-                matchesCategory && matchesTag && matchesQuery
+                matchesCategory && matchesTag && matchesRepo && matchesInstall && matchesQuery
+            }
+            return when (sortOrder) {
+                BrowseSortOrder.NAME -> filtered.sortedBy { it.name.lowercase() }
+                BrowseSortOrder.VERSION -> filtered.sortedWith(
+                    compareByDescending<PackageSummary> { it.version }.thenBy { it.name.lowercase() },
+                )
+                BrowseSortOrder.UPDATED -> filtered.sortedWith(
+                    compareByDescending<PackageSummary> { it.updatedAt }.thenBy { it.name.lowercase() },
+                )
             }
         }
     }
@@ -88,10 +183,12 @@ data class DepotUiState(
 class DepotViewModel(
     private val apkDiscovery: ApkDiscovery? = null,
     private val sourceStore: SourceStore? = null,
+    private val settingsStore: SettingsStore? = null,
     private val bridgeClient: BridgeClient = DepotBridge,
     private val verifiedApkDir: File? = null,
     private val apkInstallCallback: ((pkg: PackageSummary, localFile: File) -> Int)? = null,
     private val apkUninstallCallback: ((packageId: String) -> Unit)? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
 
     private var activeInstallPackageName: String? = null
@@ -99,11 +196,37 @@ class DepotViewModel(
     private val _uiState = MutableStateFlow(
         DepotUiState(
             sources = sourceStore?.load() ?: emptyList(),
+            prefs = settingsStore?.load() ?: AppPreferences(),
             cacheSizeBytes = computeDirBytes(verifiedApkDir),
             bridgeStatus = bridgeClient.status(),
         ),
     )
     val uiState: StateFlow<DepotUiState> = _uiState.asStateFlow()
+
+    private fun recordHistory(action: String, outcome: String, detail: String) {
+        val entry = TransactionRecord(
+            timestampMs = clockMs(),
+            action = action,
+            outcome = outcome,
+            detail = detail,
+        )
+        _uiState.update { state ->
+            state.copy(transactionHistory = (listOf(entry) + state.transactionHistory).take(MAX_HISTORY))
+        }
+    }
+
+    private fun updatePrefs(transform: (AppPreferences) -> AppPreferences) {
+        var updated = _uiState.value.prefs
+        _uiState.update { state ->
+            updated = transform(state.prefs)
+            state.copy(prefs = updated)
+        }
+        settingsStore?.save(updated)
+    }
+
+    fun clearTransactionHistory() {
+        _uiState.update { it.copy(transactionHistory = emptyList()) }
+    }
 
     fun refreshInstalled() {
         val discovery = apkDiscovery ?: return
@@ -113,8 +236,31 @@ class DepotViewModel(
         }
     }
 
+    fun updateInstalledQuery(query: String) {
+        _uiState.update { it.copy(installedQuery = query) }
+    }
+
+    fun selectInstalledFilter(filter: InstalledFilter) {
+        _uiState.update { it.copy(installedFilter = filter) }
+    }
+
     fun updateBrowseQuery(query: String) {
         _uiState.update { it.copy(browseQuery = query) }
+    }
+
+    fun recordSearchQuery(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        updatePrefs { prefs ->
+            val deduped = (listOf(trimmed) + prefs.searchHistory.filterNot {
+                it.equals(trimmed, ignoreCase = true)
+            }).take(SettingsStore.MAX_SEARCH_HISTORY)
+            prefs.copy(searchHistory = deduped)
+        }
+    }
+
+    fun clearSearchHistory() {
+        updatePrefs { it.copy(searchHistory = emptyList()) }
     }
 
     fun selectCategory(category: String?) {
@@ -123,6 +269,26 @@ class DepotViewModel(
 
     fun selectTag(tag: String?) {
         _uiState.update { it.copy(selectedTag = tag) }
+    }
+
+    fun selectBrowseSort(sortOrder: BrowseSortOrder) {
+        _uiState.update { it.copy(browseSort = sortOrder) }
+    }
+
+    fun selectBrowseInstallFilter(filter: BrowseInstallFilter) {
+        _uiState.update { it.copy(browseInstallFilter = filter) }
+    }
+
+    fun selectBrowseRepoFilter(repoId: String?) {
+        _uiState.update { it.copy(browseRepoFilter = repoId) }
+    }
+
+    fun requestOpenAddSource() {
+        _uiState.update { it.copy(openAddSourceRequested = true) }
+    }
+
+    fun consumeOpenAddSource() {
+        _uiState.update { it.copy(openAddSourceRequested = false) }
     }
 
     fun showPackageDetails(pkg: PackageSummary?) {
@@ -167,15 +333,14 @@ class DepotViewModel(
                 if (apkUninstallCallback != null) {
                     try {
                         apkUninstallCallback.invoke(pending.entry.id)
+                        val msg = "Opened Android uninstall confirmation for ${pending.entry.name}"
+                        recordHistory("Remove ${pending.entry.name}", "prompted", pending.entry.id)
                         _uiState.update {
-                            it.copy(
-                                transactionState = TransactionState.Completed(
-                                    "Opened Android uninstall confirmation for ${pending.entry.name}",
-                                ),
-                            )
+                            it.copy(transactionState = TransactionState.Completed(msg))
                         }
                     } catch (t: Throwable) {
                         val msg = t.message ?: "Unable to launch uninstall prompt"
+                        recordHistory("Remove ${pending.entry.name}", "error", msg)
                         _uiState.update {
                             it.copy(transactionState = TransactionState.Error(msg), statusMessage = msg)
                         }
@@ -188,12 +353,10 @@ class DepotViewModel(
             }
             is PendingConfirmation.RemoveSource -> {
                 removeSource(pending.source.id)
+                val msg = "Removed repository ${pending.source.name}"
+                recordHistory("Remove source", "ok", pending.source.name)
                 _uiState.update {
-                    it.copy(
-                        transactionState = TransactionState.Completed(
-                            "Removed repository ${pending.source.name}",
-                        ),
-                    )
+                    it.copy(transactionState = TransactionState.Completed(msg))
                 }
             }
             PendingConfirmation.ClearCache -> {
@@ -217,11 +380,13 @@ class DepotViewModel(
         }
         if (errors.isEmpty()) {
             val msg = "Planned updates for ${items.size} package(s)."
+            recordHistory("Update all", "ok", msg)
             _uiState.update {
                 it.copy(transactionState = TransactionState.Completed(msg), statusMessage = msg)
             }
         } else {
             val msg = errors.joinToString("; ")
+            recordHistory("Update all", "error", msg)
             _uiState.update {
                 it.copy(transactionState = TransactionState.Error(msg), statusMessage = msg)
             }
@@ -238,6 +403,7 @@ class DepotViewModel(
             val response = BridgeResponse.parse(block())
             if (response.ok) {
                 onSuccess?.invoke()
+                recordHistory(label, "ok", response.raw)
                 _uiState.update {
                     it.copy(
                         transactionState = TransactionState.Completed(response.raw),
@@ -246,6 +412,7 @@ class DepotViewModel(
                 }
             } else {
                 val message = response.error ?: "Operation failed"
+                recordHistory(label, "error", message)
                 _uiState.update {
                     it.copy(
                         transactionState = TransactionState.Error(message),
@@ -255,6 +422,7 @@ class DepotViewModel(
             }
         } catch (t: Throwable) {
             val message = t.message ?: "Operation failed"
+            recordHistory(label, "error", message)
             _uiState.update {
                 it.copy(
                     transactionState = TransactionState.Error(message),
@@ -307,6 +475,7 @@ class DepotViewModel(
             )
             if (!response.ok) {
                 val message = response.error ?: "Repository verification failed"
+                recordHistory("Sync ${source.name}", "error", message)
                 _uiState.update {
                     it.copy(
                         transactionState = TransactionState.Error(message),
@@ -316,9 +485,20 @@ class DepotViewModel(
                 return
             }
             val parsed = RepoIndexParser.parsePackages(response.raw, source.id)
+            val refreshedAt = clockMs()
+            updateAndPersistSources { sources ->
+                sources.map {
+                    if (it.id == source.id) {
+                        it.copy(lastRefreshedMs = refreshedAt, packageCount = parsed.size)
+                    } else {
+                        it
+                    }
+                }
+            }
+            val msg = "Synced ${parsed.size} package(s) from ${source.name}"
+            recordHistory("Sync ${source.name}", "ok", msg)
             _uiState.update { state ->
                 val remaining = state.catalog.filterNot { it.repositoryId == source.id }
-                val msg = "Synced ${parsed.size} package(s) from ${source.name}"
                 state.copy(
                     catalog = remaining + parsed,
                     transactionState = TransactionState.Completed(msg),
@@ -327,6 +507,7 @@ class DepotViewModel(
             }
         } catch (t: Throwable) {
             val message = t.message ?: "Repository sync failed"
+            recordHistory("Sync ${source.name}", "error", message)
             _uiState.update {
                 it.copy(
                     transactionState = TransactionState.Error(message),
@@ -340,6 +521,7 @@ class DepotViewModel(
         val source = _uiState.value.sources.firstOrNull { it.id == pkg.repositoryId }
         if (source == null) {
             val msg = "Repository '${pkg.repositoryId}' not configured."
+            recordHistory("Install ${pkg.name}", "error", msg)
             _uiState.update {
                 it.copy(
                     installFlowState = InstallFlowState.Failed(pkg.name, msg),
@@ -353,6 +535,7 @@ class DepotViewModel(
         val installer = apkInstallCallback
         if (pkg.apkTargetPath.isBlank() || outDir == null || installer == null) {
             val msg = "No APK target or installer configured for ${pkg.name}."
+            recordHistory("Install ${pkg.name}", "error", msg)
             _uiState.update {
                 it.copy(
                     installFlowState = InstallFlowState.Failed(pkg.name, msg),
@@ -387,6 +570,7 @@ class DepotViewModel(
             if (!response.ok) {
                 val message = response.error ?: "Verified download failed"
                 activeInstallPackageName = null
+                recordHistory("Install ${pkg.name}", "error", message)
                 _uiState.update {
                     it.copy(
                         installFlowState = InstallFlowState.Failed(pkg.name, message),
@@ -408,6 +592,7 @@ class DepotViewModel(
         } catch (t: Throwable) {
             val message = t.message ?: "Install failed"
             activeInstallPackageName = null
+            recordHistory("Install ${pkg.name}", "error", message)
             _uiState.update {
                 it.copy(
                     installFlowState = InstallFlowState.Failed(pkg.name, message),
@@ -438,6 +623,7 @@ class DepotViewModel(
                 activeInstallPackageName = null
                 val name = result.packageName ?: pkgName
                 val msg = "Installed $name"
+                recordHistory("Install $name", "ok", msg)
                 _uiState.update {
                     it.copy(
                         installFlowState = InstallFlowState.Installed(name),
@@ -451,6 +637,7 @@ class DepotViewModel(
                 activeInstallPackageName = null
                 if (result.status == PackageInstaller.STATUS_FAILURE_ABORTED) {
                     val msg = "Installation cancelled for $pkgName. You can retry."
+                    recordHistory("Install $pkgName", "cancelled", msg)
                     _uiState.update {
                         it.copy(
                             installFlowState = InstallFlowState.Cancelled(pkgName),
@@ -460,6 +647,7 @@ class DepotViewModel(
                     }
                 } else {
                     val msg = result.message.ifBlank { "Installation failed (status ${result.status})" }
+                    recordHistory("Install $pkgName", "error", msg)
                     _uiState.update {
                         it.copy(
                             installFlowState = InstallFlowState.Failed(pkgName, msg),
@@ -476,11 +664,6 @@ class DepotViewModel(
         fetchRepoIndex(source)
     }
 
-    /**
-     * Syncs all enabled persisted repositories without crashing on individual
-     * network/metadata failures, then refreshes available upgrades via
-     * `EngineHandle::plan_upgrade_all`.
-     */
     fun syncAllEnabledSources() {
         val enabled = _uiState.value.orderedSources
         if (enabled.isEmpty()) return
@@ -490,10 +673,6 @@ class DepotViewModel(
         computeUpgrades()
     }
 
-    /**
-     * Queries `EngineHandle::plan_upgrade_all` via [BridgeClient.planUpgradeAllJson]
-     * using current visible installed apps and catalog candidates.
-     */
     fun computeUpgrades() {
         val state = _uiState.value
         if (state.installed.isEmpty() || state.catalog.isEmpty()) {
@@ -538,6 +717,7 @@ class DepotViewModel(
 
         if (!response.ok) {
             val msg = response.error ?: "Upgrade check failed"
+            recordHistory("Check updates", "error", msg)
             _uiState.update {
                 it.copy(transactionState = TransactionState.Error(msg), statusMessage = msg)
             }
@@ -603,30 +783,69 @@ class DepotViewModel(
         url: String,
         priority: Int,
         trustedRootPem: String = "",
-    ) {
+        repoType: RepoType = RepoType.DEPOT,
+    ): String? {
         val id = name.trim().lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-')
         val trimmedUrl = url.trim()
         if (id.isEmpty() || trimmedUrl.isEmpty()) {
-            _uiState.update {
-                it.copy(
-                    transactionState = TransactionState.Error(
-                        "Repository name and URL are required.",
-                    ),
-                )
-            }
-            return
+            val msg = "Repository name and URL are required."
+            _uiState.update { it.copy(transactionState = TransactionState.Error(msg)) }
+            return msg
+        }
+        if (!RepositorySource.isAllowedUrl(trimmedUrl)) {
+            val msg = "Only https:// or file:// repository URLs are allowed."
+            _uiState.update { it.copy(transactionState = TransactionState.Error(msg)) }
+            return msg
+        }
+        val normalizedUrl = trimmedUrl.trimEnd('/').lowercase()
+        val existing = _uiState.value.sources
+        if (existing.any { it.id.equals(id, ignoreCase = true) || it.url.trimEnd('/').lowercase() == normalizedUrl }) {
+            val msg = "A repository with this name or URL already exists."
+            _uiState.update { it.copy(transactionState = TransactionState.Error(msg)) }
+            return msg
         }
         val newSource = RepositorySource(
             id = id,
             name = name.trim(),
             url = trimmedUrl,
-            priority = priority,
+            priority = priority.coerceAtLeast(1),
             enabled = true,
             trustedRootPem = trustedRootPem.trim(),
+            repoType = repoType,
         )
-        updateAndPersistSources { sources -> sources.filterNot { it.id == id } + newSource }
+        updateAndPersistSources { sources -> sources + newSource }
+        val msg = "Added repository ${newSource.name}"
+        recordHistory("Add source", "ok", "${newSource.name} (${repoType.label})")
         _uiState.update {
-            it.copy(transactionState = TransactionState.Completed("Added repository ${newSource.name}"))
+            it.copy(transactionState = TransactionState.Completed(msg), statusMessage = msg)
+        }
+        return null
+    }
+
+    fun exportSourcesJson(): String =
+        SourceStore.exportNonSensitiveJson(_uiState.value.sources)
+
+    fun importSourcesJson(json: String): String {
+        return try {
+            val added = SourceStore.importNonSensitiveJson(json, _uiState.value.sources)
+            if (added.isEmpty()) {
+                val msg = "No new valid repositories found to import."
+                _uiState.update { it.copy(statusMessage = msg) }
+                msg
+            } else {
+                updateAndPersistSources { it + added }
+                val msg = "Imported ${added.size} repository(ies)."
+                recordHistory("Import sources", "ok", msg)
+                _uiState.update {
+                    it.copy(transactionState = TransactionState.Completed(msg), statusMessage = msg)
+                }
+                msg
+            }
+        } catch (t: Throwable) {
+            val msg = "Invalid repository JSON: ${t.message ?: "parse error"}"
+            recordHistory("Import sources", "error", msg)
+            _uiState.update { it.copy(transactionState = TransactionState.Error(msg), statusMessage = msg) }
+            msg
         }
     }
 
@@ -654,12 +873,47 @@ class DepotViewModel(
         updateAndPersistSources { sources -> sources.filterNot { it.id == sourceId } }
     }
 
+    fun setThemeMode(mode: ThemeMode) {
+        updatePrefs { it.copy(themeMode = mode) }
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        updatePrefs { it.copy(dynamicColor = enabled) }
+    }
+
     fun setPreserveConfigByDefault(preserve: Boolean) {
-        _uiState.update { it.copy(preserveConfigByDefault = preserve) }
+        updatePrefs { it.copy(preserveConfigByDefault = preserve) }
+    }
+
+    fun setAllowOptionalDeps(allow: Boolean) {
+        updatePrefs { it.copy(allowOptionalDeps = allow) }
     }
 
     fun setBackgroundChecksEnabled(enabled: Boolean) {
-        _uiState.update { it.copy(backgroundChecksEnabled = enabled) }
+        updatePrefs { it.copy(backgroundChecksEnabled = enabled) }
+    }
+
+    fun setCheckIntervalHours(hours: Int) {
+        updatePrefs { it.copy(checkIntervalHours = hours.coerceIn(1, 168)) }
+    }
+
+    fun setWifiOnlyChecks(wifiOnly: Boolean) {
+        updatePrefs { it.copy(wifiOnlyChecks = wifiOnly) }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        updatePrefs { it.copy(notificationsEnabled = enabled) }
+    }
+
+    fun toggleIgnoreUpdate(packageId: String) {
+        updatePrefs { prefs ->
+            val updated = if (packageId in prefs.ignoredUpdateIds) {
+                prefs.ignoredUpdateIds - packageId
+            } else {
+                prefs.ignoredUpdateIds + packageId
+            }
+            prefs.copy(ignoredUpdateIds = updated)
+        }
     }
 
     fun refreshCacheSize() {
@@ -683,6 +937,7 @@ class DepotViewModel(
         }
         val remaining = computeDirBytes(dir)
         val msg = "Cleared cache (freed ${freed - remaining} bytes)."
+        recordHistory("Clear cache", "ok", msg)
         _uiState.update {
             it.copy(
                 cacheSizeBytes = remaining,
@@ -692,11 +947,36 @@ class DepotViewModel(
         }
     }
 
+    fun buildSanitizedDiagnostics(): String {
+        val s = _uiState.value
+        return buildString {
+            appendLine("Depot Diagnostics (sanitized)")
+            appendLine("engine_version: ${s.bridgeStatus.engineVersion}")
+            appendLine("native_loaded: ${s.bridgeStatus.nativeLoaded}")
+            appendLine("distribution: ${s.bridgeStatus.distributionMode}")
+            appendLine("supported_abis: ${s.bridgeStatus.supportedAbis.joinToString(",")}")
+            appendLine("installed_count: ${s.installed.size}")
+            appendLine("catalog_count: ${s.catalog.size}")
+            appendLine("updates_visible: ${s.visibleUpdates.size}")
+            appendLine("updates_ignored: ${s.ignoredUpdatesCount}")
+            appendLine("sources_total: ${s.sources.size}")
+            appendLine("sources_enabled: ${s.sources.count { it.enabled }}")
+            appendLine("cache_bytes: ${s.cacheSizeBytes}")
+            appendLine("theme_mode: ${s.prefs.themeMode.name}")
+            appendLine("background_checks: ${s.prefs.backgroundChecksEnabled}")
+            appendLine("wifi_only_checks: ${s.prefs.wifiOnlyChecks}")
+            appendLine("preserve_config: ${s.prefs.preserveConfigByDefault}")
+            appendLine("recent_transactions: ${s.transactionHistory.size}")
+        }
+    }
+
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
     }
 
     private companion object {
+        const val MAX_HISTORY = 50
+
         fun computeDirBytes(dir: File?): Long {
             if (dir == null || !dir.exists()) return 0L
             return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
