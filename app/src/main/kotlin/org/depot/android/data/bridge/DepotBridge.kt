@@ -140,6 +140,20 @@ object DepotBridge : BridgeClient {
             unavailableJson()
         }
 
+    override fun fetchFdroidIndexJson(
+        repoId: String,
+        repoUrl: String,
+        indexJson: String,
+    ): String =
+        if (isNativeLoaded) {
+            nativeFetchFdroidIndexJson(repoId, repoUrl, indexJson)
+        } else {
+            unavailableJson()
+        }
+
+    override fun lastProgressJson(): String =
+        if (isNativeLoaded) nativeLastProgressJson() else "{}"
+
     override fun planUpgradeAllJson(
         installedJson: String,
         candidatesJson: String,
@@ -203,6 +217,12 @@ object DepotBridge : BridgeClient {
         targetPath: String,
         destPath: String,
     ): String
+    private external fun nativeFetchFdroidIndexJson(
+        repoId: String,
+        repoUrl: String,
+        indexJson: String,
+    ): String
+    private external fun nativeLastProgressJson(): String
     private external fun nativePlanUpgradeAllJson(
         installedJson: String,
         candidatesJson: String,

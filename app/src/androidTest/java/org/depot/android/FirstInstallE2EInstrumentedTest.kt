@@ -164,6 +164,10 @@ class FirstInstallE2EInstrumentedTest {
 
             // 5. First install 1.0.0 via verified download + FileProvider + native Install prompt
             val v1Apk = File(verifiedDir, "org.depot.sample-1.0.0.apk")
+            // Capture populated state screenshots via shell-UID screencap -p
+            val shotDir = "/data/local/tmp/depot-screenshots"
+            device.executeShellCommand("mkdir -p $shotDir")
+            device.executeShellCommand("screencap -p $shotDir/06-sources-populated.png")
             val fetchV1 = BridgeResponse.parse(
                 DepotBridge.fetchTargetToFile(
                     repoId = v1Source.id,

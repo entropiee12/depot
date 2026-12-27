@@ -36,6 +36,12 @@ interface BridgeClient {
         targetPath: String,
         destPath: String,
     ): String
+    fun fetchFdroidIndexJson(
+        repoId: String,
+        repoUrl: String,
+        indexJson: String,
+    ): String = "{\"ok\":false,\"error\":\"fdroid bridge unavailable\"}"
+    fun lastProgressJson(): String = "{}"
     fun planUpgradeAllJson(
         installedJson: String,
         candidatesJson: String,

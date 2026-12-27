@@ -100,8 +100,12 @@ class DepotInstrumentedTest {
         composeRule.onNodeWithText("Installed").performClick()
         capture("07-dark-installed.png")
 
-        // Restore System theme
+        // Restore System theme and capture Transaction History dialog
         composeRule.onNodeWithText("Settings").performClick()
         composeRule.onNodeWithText("System").performClick()
+        composeRule.onNodeWithText("History (0)").performClick()
+        composeRule.onNodeWithText("Transaction history").assertIsDisplayed()
+        capture("10-transaction-history.png")
+        composeRule.onNodeWithText("Close").performClick()
     }
 }
