@@ -58,7 +58,9 @@ import org.depot.android.android.apk.ApkDiscovery
 import org.depot.android.android.apk.ApkInstaller
 import org.depot.android.android.apk.InstallResultReceiver
 import org.depot.android.data.model.PendingConfirmation
+import org.depot.android.data.model.RepositoryShareRequest
 import org.depot.android.data.model.TransactionState
+import org.depot.android.data.store.DownloadQueueStore
 import org.depot.android.data.store.SettingsStore
 import org.depot.android.data.store.SourceStore
 import org.depot.android.data.worker.UpdateCheckWorker
@@ -90,16 +92,20 @@ fun DepotApp(
     apkInstaller: ApkInstaller,
     sourceStore: SourceStore? = null,
     settingsStore: SettingsStore? = null,
+    downloadQueueStore: DownloadQueueStore? = null,
+    pendingRepoShare: RepositoryShareRequest? = null,
+    onRepoShareHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val verifiedApkDir = remember(context) {
         File(context.cacheDir, "verified-apks").apply { mkdirs() }
     }
-    val viewModel = remember(apkDiscovery, sourceStore, settingsStore, apkInstaller, verifiedApkDir) {
+    val viewModel = remember(apkDiscovery, sourceStore, settingsStore, downloadQueueStore, apkInstaller, verifiedApkDir) {
         DepotViewModel(
             apkDiscovery = apkDiscovery,
             sourceStore = sourceStore,
             settingsStore = settingsStore,
+            downloadQueueStore = downloadQueueStore,
             verifiedApkDir = verifiedApkDir,
             apkInstallCallback = { pkg, localFile ->
                 val uri = FileProvider.getUriForFile(
@@ -178,6 +184,55 @@ fun DepotApp(
             )
         }
 
+        pendingRepoShare?.let { req ->
+            AlertDialog(
+                onDismissRequest = onRepoShareHandled,
+                title = { Text("Add repository from link?") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "${req.name} (${req.repoType.label})",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(req.url, style = MaterialTheme.typography.bodySmall)
+                        if (req.fingerprint.isNotBlank()) {
+                            Text(
+                                "Fingerprint: ${req.fingerprint}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            "Depot never trusts imported keys or adds repositories without your confirmation.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.addSource(
+                                name = req.name,
+                                url = req.url,
+                                priority = req.priority,
+                                repoType = req.repoType,
+                            )
+                            onRepoShareHandled()
+                            navController.navigateTopLevel(DepotDestination.SOURCES.route)
+                        },
+                    ) {
+                        Text("Add repository")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = onRepoShareHandled) {
+                        Text("Cancel")
+                    }
+                },
+            )
+        }
+
         uiState.pendingConfirmation?.let { confirmation ->
             ConfirmationDialog(
                 confirmation = confirmation,
@@ -210,6 +265,31 @@ fun DepotApp(
                             state = uiState.transactionState,
                             onDismiss = { viewModel.dismissTransactionState() },
                         )
+                        val activeDownloads = uiState.downloads.filter { it.state.isActive }
+                        if (activeDownloads.isNotEmpty()) {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "${activeDownloads.size} download(s): ${activeDownloads.first().name} (${activeDownloads.first().state.label})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = { viewModel.cancelDownload(activeDownloads.first().id) }) {
+                                        Text("Cancel")
+                                    }
+                                }
+                            }
+                        }
                         NavHost(
                             navController = navController,
                             startDestination = DepotDestination.INSTALLED.route,

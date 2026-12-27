@@ -34,6 +34,39 @@ const MAX_INDEX_BYTES: u64 = 16 * 1024 * 1024;
 #[cfg(feature = "libdepot-engine")]
 const MAX_TARGET_BYTES: u64 = 128 * 1024 * 1024;
 
+#[cfg(feature = "libdepot-engine")]
+static LAST_PROGRESS_JSON: OnceLock<Mutex<String>> = OnceLock::new();
+
+#[cfg(feature = "libdepot-engine")]
+fn record_progress(stage: &str, current: u64, total: u64, message: &str) {
+    let payload = serde_json::json!({
+        "stage": stage,
+        "current": current,
+        "total": total,
+        "message": message,
+    })
+    .to_string();
+    let lock = LAST_PROGRESS_JSON.get_or_init(|| Mutex::new("{}".to_owned()));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = payload;
+    }
+}
+
+/// Returns the most recent progress event JSON emitted by native bridge operations.
+pub fn last_progress_json() -> String {
+    #[cfg(feature = "libdepot-engine")]
+    {
+        let lock = LAST_PROGRESS_JSON.get_or_init(|| Mutex::new("{}".to_owned()));
+        lock.lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "{}".to_owned())
+    }
+    #[cfg(not(feature = "libdepot-engine"))]
+    {
+        "{}".to_owned()
+    }
+}
+
 /// Canonical mapping between `.dpk` architecture names, Android ABIs, and Rust
 /// Android target triples (matching `depot-format`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -674,6 +707,12 @@ pub fn fetch_target_to_file(
         validate_repo_url(rid, &targets_url)
             .map_err(|e| BridgeError::InvalidInput(e.to_string()))?;
         let datastore = with_engine(|handle| Ok(handle.repo_datastore_dir(rid)))?;
+        record_progress(
+            "verifying",
+            0,
+            0,
+            &format!("Verifying TUF metadata for {rid}"),
+        );
         let repo = VerifiedRepository::load_blocking(
             rid,
             meta_url,
@@ -682,9 +721,16 @@ pub fn fetch_target_to_file(
             &datastore,
         )
         .map_err(|e| BridgeError::Engine(e.to_string()))?;
+        record_progress("downloading", 0, 0, &format!("Downloading {target}"));
         let bytes = repo
             .read_target_bytes_blocking(target, MAX_TARGET_BYTES)
             .map_err(|e| BridgeError::Engine(e.to_string()))?;
+        record_progress(
+            "verifying",
+            bytes.len() as u64,
+            bytes.len() as u64,
+            &format!("Finalizing {target}"),
+        );
         let out_path = PathBuf::from(dest);
         if let Some(parent) = out_path.parent() {
             std::fs::create_dir_all(parent)
@@ -695,6 +741,12 @@ pub fn fetch_target_to_file(
             .map_err(|e| BridgeError::Engine(format!("write verified target: {e}")))?;
         std::fs::rename(&tmp_path, &out_path)
             .map_err(|e| BridgeError::Engine(format!("finalize verified target: {e}")))?;
+        record_progress(
+            "completed",
+            bytes.len() as u64,
+            bytes.len() as u64,
+            &format!("Verified {target}"),
+        );
         let summary = serde_json::json!({
             "path": dest,
             "size_bytes": bytes.len(),
@@ -704,6 +756,67 @@ pub fn fetch_target_to_file(
     #[cfg(not(feature = "libdepot-engine"))]
     {
         let _ = (metadata_base_url, targets_base_url, trusted_root_json);
+        Err(BridgeError::EngineUnavailable(
+            "built without libdepot-engine feature",
+        ))
+    }
+}
+
+/// Parses and validates an F-Droid `index-v2.json` document using
+/// `libdepot`'s `depot_engine::fdroid::parse_fdroid_index_v2`.
+/// Rejects plaintext `http://` URLs, unsafe paths, and malformed SHA-256 digests.
+pub fn fetch_fdroid_index_json(
+    repo_id: &str,
+    repo_url: &str,
+    index_json: &str,
+) -> Result<String, BridgeError> {
+    let rid = repo_id.trim();
+    if rid.is_empty() || repo_url.trim().is_empty() {
+        return Err(BridgeError::InvalidInput(
+            "repo_id and repo_url must not be empty".to_owned(),
+        ));
+    }
+
+    #[cfg(feature = "libdepot-engine")]
+    {
+        check_cancelled()?;
+        let parsed_url = url::Url::parse(repo_url.trim())
+            .map_err(|e| BridgeError::InvalidInput(format!("invalid F-Droid URL: {e}")))?;
+        let normalized = depot_engine::fdroid::parse_fdroid_index_v2(rid, &parsed_url, index_json)
+            .map_err(|e| BridgeError::InvalidInput(e.to_string()))?;
+        let packages: Vec<_> = normalized
+            .packages
+            .into_iter()
+            .map(|p| {
+                let archs: Vec<&str> = p.architectures.into_iter().map(Arch::as_str).collect();
+                serde_json::json!({
+                    "id": p.id,
+                    "name": p.name,
+                    "version": p.version.to_string(),
+                    "summary": p.description.clone().unwrap_or_default(),
+                    "description": p.description.unwrap_or_default(),
+                    "primaryCategory": p.primary_category,
+                    "tags": p.tags,
+                    "architectures": archs,
+                    "apkTargetPath": p.target_path,
+                    "sha256": p.sha256.unwrap_or_default(),
+                    "author": p.author.unwrap_or_default(),
+                    "license": p.license.unwrap_or_default(),
+                    "homepage": p.homepage.unwrap_or_default(),
+                    "sourceCode": p.source_code.unwrap_or_default(),
+                    "icon": p.icon.unwrap_or_default(),
+                    "screenshots": p.screenshots,
+                    "changelog": p.changelog.unwrap_or_default(),
+                    "updatedAt": p.last_updated_ms.unwrap_or(0),
+                })
+            })
+            .collect();
+        let envelope = serde_json::json!({ "packages": packages });
+        serde_json::to_string(&envelope).map_err(|e| BridgeError::Engine(e.to_string()))
+    }
+    #[cfg(not(feature = "libdepot-engine"))]
+    {
+        let _ = index_json;
         Err(BridgeError::EngineUnavailable(
             "built without libdepot-engine feature",
         ))
@@ -1238,6 +1351,30 @@ pub mod jni_exports {
         guarded_json(&env, || super::plan_install(&id, &ver))
     }
 
+    /// Returns the most recent progress event JSON emitted by the native bridge.
+    #[no_mangle]
+    pub extern "system" fn Java_org_depot_android_data_bridge_DepotBridge_nativeLastProgressJson(
+        env: JNIEnv<'_>,
+        _obj: JObject<'_>,
+    ) -> jstring {
+        guarded_json(&env, || Ok(super::last_progress_json()))
+    }
+
+    /// Parses and validates an F-Droid `index-v2.json` payload via `libdepot`.
+    #[no_mangle]
+    pub extern "system" fn Java_org_depot_android_data_bridge_DepotBridge_nativeFetchFdroidIndexJson(
+        mut env: JNIEnv<'_>,
+        _obj: JObject<'_>,
+        repo_id: JString<'_>,
+        repo_url: JString<'_>,
+        index_json: JString<'_>,
+    ) -> jstring {
+        let rid = read_jstring(&mut env, &repo_id);
+        let url = read_jstring(&mut env, &repo_url);
+        let json = read_jstring(&mut env, &index_json);
+        guarded_json(&env, || super::fetch_fdroid_index_json(&rid, &url, &json))
+    }
+
     /// Plans a removal operation and returns wrapped JSON.
     #[no_mangle]
     pub extern "system" fn Java_org_depot_android_data_bridge_DepotBridge_nativePlanRemove(
@@ -1393,6 +1530,45 @@ mod tests {
             ),
             Err(BridgeError::InvalidInput(_))
         ));
+
+        // F-Droid index-v2 parsing rejects http:// and normalizes valid entries
+        assert!(matches!(
+            fetch_fdroid_index_json("fdroid", "http://insecure.example.org/repo", "{}"),
+            Err(BridgeError::InvalidInput(_))
+        ));
+        let valid_fdroid = r#"{
+            "repo": { "address": "https://example.org/fdroid/repo" },
+            "packages": {
+                "org.example.notes": {
+                    "metadata": {
+                        "name": { "en-US": "Notes" },
+                        "summary": { "en-US": "Simple notes" },
+                        "authorName": "Example Author",
+                        "license": "GPL-3.0-or-later",
+                        "webSite": "https://example.org/notes",
+                        "categories": ["productivity", "notes"]
+                    },
+                    "versions": {
+                        "abc": {
+                            "manifest": { "versionName": "1.2.3", "versionCode": 12, "nativecode": ["arm64-v8a"] },
+                            "file": { "name": "/notes-1.2.3.apk", "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "size": 1234 }
+                        }
+                    }
+                }
+            }
+        }"#;
+        let normalized =
+            fetch_fdroid_index_json("fdroid", "https://example.org/fdroid/repo", valid_fdroid)
+                .expect("valid fdroid v2");
+        assert!(
+            normalized.contains("\"id\":\"org.example.notes\""),
+            "{normalized}"
+        );
+        assert!(
+            normalized.contains("\"author\":\"Example Author\""),
+            "{normalized}"
+        );
+        assert!(last_progress_json().starts_with('{'));
 
         shutdown_engine().expect("final shutdown");
     }

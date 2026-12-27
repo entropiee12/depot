@@ -34,6 +34,9 @@ import org.depot.android.data.model.TransactionRecord
 import org.depot.android.data.model.TransactionState
 import org.depot.android.data.model.UpdateItem
 import org.depot.android.data.store.AppPreferences
+import org.depot.android.data.store.DownloadItem
+import org.depot.android.data.store.DownloadQueueStore
+import org.depot.android.data.store.DownloadState
 import org.depot.android.data.store.SettingsStore
 import org.depot.android.data.store.SourceStore
 
@@ -58,6 +61,7 @@ data class DepotUiState(
     val pendingConfirmation: PendingConfirmation? = null,
     val transactionState: TransactionState = TransactionState.Idle,
     val transactionHistory: List<TransactionRecord> = emptyList(),
+    val downloads: List<DownloadItem> = emptyList(),
     val installFlowState: InstallFlowState = InstallFlowState.Idle,
     val openAddSourceRequested: Boolean = false,
     val statusMessage: String? = null,
@@ -184,10 +188,12 @@ class DepotViewModel(
     private val apkDiscovery: ApkDiscovery? = null,
     private val sourceStore: SourceStore? = null,
     private val settingsStore: SettingsStore? = null,
+    private val downloadQueueStore: DownloadQueueStore? = null,
     private val bridgeClient: BridgeClient = DepotBridge,
     private val verifiedApkDir: File? = null,
     private val apkInstallCallback: ((pkg: PackageSummary, localFile: File) -> Int)? = null,
     private val apkUninstallCallback: ((packageId: String) -> Unit)? = null,
+    private val availableBytesProvider: ((File) -> Long)? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
 
@@ -197,11 +203,75 @@ class DepotViewModel(
         DepotUiState(
             sources = sourceStore?.load() ?: emptyList(),
             prefs = settingsStore?.load() ?: AppPreferences(),
+            downloads = downloadQueueStore?.load() ?: emptyList(),
             cacheSizeBytes = computeDirBytes(verifiedApkDir),
             bridgeStatus = bridgeClient.status(),
         ),
     )
     val uiState: StateFlow<DepotUiState> = _uiState.asStateFlow()
+
+    private fun updateDownloads(transform: (List<DownloadItem>) -> List<DownloadItem>) {
+        var updated: List<DownloadItem> = emptyList()
+        _uiState.update { state ->
+            updated = transform(state.downloads)
+            state.copy(downloads = updated)
+        }
+        downloadQueueStore?.save(updated)
+    }
+
+    fun enqueueDownload(pkg: PackageSummary): Boolean {
+        val item = DownloadItem(
+            id = "${pkg.repositoryId}:${pkg.id}:${pkg.version}",
+            packageId = pkg.id,
+            name = pkg.name,
+            version = pkg.version,
+            repositoryId = pkg.repositoryId,
+            targetPath = pkg.apkTargetPath,
+            state = DownloadState.QUEUED,
+            totalBytes = pkg.sizeBytes,
+            updatedAtMs = clockMs(),
+        )
+        val before = _uiState.value.downloads.size
+        updateDownloads { DownloadQueueStore.enqueueUnique(it, item) }
+        return _uiState.value.downloads.size > before
+    }
+
+    fun cancelDownload(downloadId: String) {
+        updateDownloads { list ->
+            list.map {
+                if (it.id == downloadId && it.state.isActive) {
+                    it.copy(state = DownloadState.CANCELLED, updatedAtMs = clockMs())
+                } else {
+                    it
+                }
+            }
+        }
+    }
+
+    fun retryDownload(downloadId: String) {
+        updateDownloads { list ->
+            list.map {
+                if (it.id == downloadId && (it.state == DownloadState.FAILED || it.state == DownloadState.CANCELLED)) {
+                    it.copy(state = DownloadState.QUEUED, error = "", updatedAtMs = clockMs())
+                } else {
+                    it
+                }
+            }
+        }
+    }
+
+    fun clearFinishedDownloads() {
+        updateDownloads { list -> list.filter { it.state.isActive } }
+    }
+
+    private fun hasEnoughDiskSpace(outDir: File, expectedBytes: Long): Boolean {
+        if (expectedBytes <= 0L) return true
+        val provider = availableBytesProvider ?: { dir ->
+            runCatching { android.os.StatFs(dir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+        }
+        val required = expectedBytes + 16L * 1024L * 1024L
+        return provider(outDir) >= required
+    }
 
     private fun recordHistory(action: String, outcome: String, detail: String) {
         val entry = TransactionRecord(
@@ -544,6 +614,26 @@ class DepotViewModel(
                 )
             }
             return
+        }
+        if (!hasEnoughDiskSpace(outDir, pkg.sizeBytes)) {
+            val msg = "Not enough free storage to download ${pkg.name}."
+            recordHistory("Install ${pkg.name}", "error", msg)
+            _uiState.update {
+                it.copy(
+                    installFlowState = InstallFlowState.Failed(pkg.name, msg),
+                    transactionState = TransactionState.Error(msg),
+                    statusMessage = msg,
+                )
+            }
+            return
+        }
+
+        val dlId = "${pkg.repositoryId}:${pkg.id}:${pkg.version}"
+        enqueueDownload(pkg)
+        updateDownloads { list ->
+            list.map {
+                if (it.id == dlId) it.copy(state = DownloadState.DOWNLOADING, updatedAtMs = clockMs()) else it
+            }
         }
 
         val base = source.url.trimEnd('/')

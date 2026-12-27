@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -94,17 +95,24 @@ class UpdateCheckWorker(
     companion object {
         const val WORK_NAME = "depot_periodic_update_check"
         const val CHANNEL_ID = "depot_updates"
+        const val CHANNEL_DOWNLOADS = "depot_downloads"
         private const val NOTIFICATION_ID = 1001
 
         fun ensureChannel(context: Context) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
-            val channel = NotificationChannel(
+            val updatesChannel = NotificationChannel(
                 CHANNEL_ID,
                 "Depot update checks",
                 NotificationManager.IMPORTANCE_LOW,
             )
-            manager.createNotificationChannel(channel)
+            val downloadsChannel = NotificationChannel(
+                CHANNEL_DOWNLOADS,
+                "Depot downloads",
+                NotificationManager.IMPORTANCE_LOW,
+            )
+            manager.createNotificationChannel(updatesChannel)
+            manager.createNotificationChannel(downloadsChannel)
         }
 
         fun schedule(
@@ -115,10 +123,12 @@ class UpdateCheckWorker(
             val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(networkType)
+                .setRequiresBatteryNotLow(true)
                 .build()
             val clampedHours = intervalHours.coerceIn(1, 168).toLong()
             val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(clampedHours, TimeUnit.HOURS)
                 .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,
