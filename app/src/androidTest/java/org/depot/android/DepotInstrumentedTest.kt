@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
@@ -103,7 +104,9 @@ class DepotInstrumentedTest {
         // Restore System theme and capture Transaction History dialog
         composeRule.onNodeWithText("Settings").performClick()
         composeRule.onNodeWithText("System").performClick()
-        composeRule.onNodeWithText("History (0)").performClick()
+        composeRule.onNodeWithText("History (", substring = true)
+            .performScrollTo()
+            .performClick()
         composeRule.onNodeWithText("Transaction history").assertIsDisplayed()
         capture("10-transaction-history.png")
         composeRule.onNodeWithText("Close").performClick()
